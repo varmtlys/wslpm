@@ -40,6 +40,10 @@ Only a POSIX `sh` is needed inside the distribution, so Alpine works too.
 
 Closing the window waits for a running operation and offers to disconnect the volumes that are still connected.
 
+Docs
+
+The project is now distributed under the MIT license.
+
 Upgrade notes
 
 The default mount point of a partition is now `/mnt/disk<N>p<P>` instead of `/mnt/disk<N>`. Another one can be set under More options.

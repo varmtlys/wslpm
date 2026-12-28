@@ -164,3 +164,7 @@ Scans and operations run on detached `std::thread`s and report back with window 
 - **Windows 11** (or Windows 10 2004+) with WSL2 enabled
 - At least one WSL2 Linux distribution installed (`wsl --list -v`)
 - `cryptsetup` and `lvm2` in the distribution for LUKS and LVM volumes; the app offers to install them
+
+## License
+
+[MIT](LICENSE)
