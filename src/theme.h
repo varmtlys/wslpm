@@ -1,31 +1,64 @@
 #pragma once
 #include <windows.h>
 
+#include <string>
+
 namespace Theme {
-    constexpr COLORREF BG_DARK      = RGB(240, 240, 245);
-    constexpr COLORREF BG_PRIMARY   = RGB(255, 255, 255);
-    constexpr COLORREF BG_SECONDARY = RGB(245, 245, 250);
-    constexpr COLORREF BG_INPUT     = RGB(250, 250, 252);
-    constexpr COLORREF BG_SIDEBAR   = RGB(235, 235, 240);
 
-    constexpr COLORREF ACCENT       = RGB(0, 120, 215);
-    constexpr COLORREF ACCENT_DARK  = RGB(0, 90, 158);
+    // ── Layout ───────────────────────────────────────────
+    constexpr int WIN_W     = 860;
+    constexpr int WIN_H     = 600;
+    constexpr int BAR_H     = 46;   // header, options and status bands
+    constexpr int BTN_H     = 30;
+    constexpr int GAP       = 6;
+    constexpr int MARGIN    = 14;
+    constexpr int LOG_H     = 170;
 
-    constexpr COLORREF TEXT_PRI     = RGB(32, 32, 32);
+    // ── Palette ──────────────────────────────────────────
 
-    constexpr COLORREF BORDER       = RGB(210, 210, 220);
+    // Windows 11 flavoured, one struct per mode.
+    struct Palette {
+        COLORREF window;    // page background
+        COLORREF surface;   // edit, list and combo background
+        COLORREF toolbar;   // header and status bands, disk rows
+        COLORREF text;
+        COLORREF hint;      // secondary text, disabled captions
+        COLORREF border;
+        COLORREF accent, accent_down, on_accent;
+        COLORREF button, button_down;
+        COLORREF success;   // a connected volume
+    };
 
-    constexpr COLORREF BTN_BG      = RGB(225, 225, 235);
-    constexpr COLORREF BTN_HOVER   = RGB(210, 210, 220);
-    constexpr COLORREF BTN_DANGER  = RGB(231, 76, 60);
+    // "system" follows AppsUseLightTheme, "dark" and "light" force one.
+    // Anything else is taken as "system".
+    void setMode(const std::wstring& code);
+    const std::wstring& mode();
+    const wchar_t* const* modes();       // "system", "dark", "light", nullptr
+    const wchar_t* modeName(size_t i);   // translated, for the picker
 
-    constexpr int WIN_W       = 1020;
-    constexpr int WIN_H       = 720;
-    constexpr int SIDEBAR_W   = 230;
-    constexpr int TOOLBAR_H   = 42;
-    constexpr int CTRL_H      = 24;
-    constexpr int BTN_H       = 28;
-    constexpr int MOUNT_BTN_H = 36;
-    constexpr int GAP         = 6;
-    constexpr int MARGIN      = 12;
+    // Follows the mode above, re-reading the system setting every time when that
+    // is what the mode says: it can change while the app runs.
+    bool dark();
+    const Palette& palette();
+
+    // Cached brushes, valid until the mode changes.
+    HBRUSH windowBrush();
+    HBRUSH surfaceBrush();
+    HBRUSH toolbarBrush();
+
+    // Lets the process use the dark controls and the dark popup menu.
+    void initProcess();
+
+    // Dark title bar and rounded corners on a top level window.
+    void applyWindow(HWND hwnd);
+
+    // Dark scrollbars, borders and glyphs for one child control.
+    void applyControl(HWND ctrl, bool isInput);
+
+    // WM_CTLCOLOR* reply for our modal dialogs (DefDlgProc paints them).
+    HBRUSH dlgCtlColor(HDC hdc, UINT msg);
+
+    // Width in pixels of text in the given font, for label columns that have to
+    // fit whatever the translation is.
+    int textWidth(HFONT font, const wchar_t* text);
 }

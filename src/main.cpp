@@ -3,29 +3,36 @@
  * Entry point with Common Controls initialization.
  */
 #include "app.h"
+#include "prefs.h"
 #include <commctrl.h>
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
-    // Initialize common controls (for ListView, StatusBar, etc.)
+    // Language and theme before the first window exists: the process app mode has to
+    // be set while nothing is created yet, or the controls come up light.
+    Prefs::load();
+    Theme::initProcess();
+
+    // The progress bar; everything else is a standard control
     INITCOMMONCONTROLSEX icc{};
     icc.dwSize = sizeof(icc);
-    icc.dwICC = ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES | ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS;
+    icc.dwICC = ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS;
     InitCommonControlsEx(&icc);
 
     // Register and create main window
     if (!AppWindow::Register(hInstance)) {
-        MessageBoxW(nullptr, L"Failed to register window class", L"Error", MB_ICONERROR);
+        MessageBoxW(nullptr, tr(S_ERR_REGISTER_CLASS), tr(S_T_ERROR), MB_ICONERROR);
         return 1;
     }
     AppWindow app;
     if (!app.Create(hInstance)) {
-        MessageBoxW(nullptr, L"Failed to create window", L"Error", MB_ICONERROR);
+        MessageBoxW(nullptr, tr(S_ERR_CREATE_WINDOW), tr(S_T_ERROR), MB_ICONERROR);
         return 1;
     }
 
     // Message loop
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {
+        if (IsDialogMessageW(app.hwnd(), &msg)) continue;  // Tab and the arrow keys
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }

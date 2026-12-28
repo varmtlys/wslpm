@@ -10,6 +10,8 @@ add_executable(wslpm WIN32
     src/app.cpp
     src/wsl_bridge.cpp
     src/operations.cpp
+    src/theme.cpp
+    src/i18n.cpp
     res/app.rc
 )
 
@@ -20,7 +22,7 @@ target_compile_definitions(wslpm PRIVATE UNICODE _UNICODE)
 target_link_libraries(wslpm PRIVATE
     user32 gdi32 shell32 dwmapi comctl32 uxtheme
     ole32 oleaut32 crypt32 shlwapi comdlg32
-    advapi32 uuid
+    advapi32 cfgmgr32
 )
 
 # UTF-8 source code support

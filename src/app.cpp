@@ -1,67 +1,43 @@
 #include "app.h"
-#include <dwmapi.h>
+#include "prefs.h"
+#include <windowsx.h>
+#include <dbt.h>
 #include <thread>
-#include <mutex>
+#include <memory>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <uxtheme.h>
 
 static const wchar_t* CLASS_NAME = L"wslpmWindow";
 
+static void ThemeDialog(HWND hDlg);  // defined next to the settings window
+
 // ── Helpers ──────────────────────────────────────────────
 
-static HWND MakeLabel(HWND parent, HINSTANCE hi, const wchar_t* text,
-                       int x, int y, int w, int h, HFONT font, UINT id = 0) {
-    HWND hw = CreateWindowExW(0, L"STATIC", text, WS_CHILD|WS_VISIBLE|SS_LEFT,
-                               x, y, w, h, parent, (HMENU)(UINT_PTR)id, hi, nullptr);
+static HWND MakeControl(HWND parent, HINSTANCE hi, const wchar_t* cls, const std::wstring& text,
+                        DWORD style, UINT id, HFONT font, DWORD exStyle = 0) {
+    HWND hw = CreateWindowExW(exStyle, cls, text.c_str(), WS_CHILD | WS_VISIBLE | style,
+                              0, 0, 10, 10, parent, (HMENU)(UINT_PTR)id, hi, nullptr);
     SendMessageW(hw, WM_SETFONT, (WPARAM)font, TRUE);
     return hw;
 }
 
-static HWND MakeEdit(HWND parent, HINSTANCE hi, const wchar_t* text,
-                      int x, int y, int w, int h, HFONT font, UINT id, DWORD style = 0) {
-    HWND hw = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", text,
-                               WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL|style,
-                               x, y, w, h, parent, (HMENU)(UINT_PTR)id, hi, nullptr);
-    SendMessageW(hw, WM_SETFONT, (WPARAM)font, TRUE);
-    return hw;
+static std::wstring ControlText(HWND ctl) {
+    const int len = GetWindowTextLengthW(ctl);
+    std::wstring s((size_t)len + 1, 0);
+    GetWindowTextW(ctl, s.data(), len + 1);
+    s.resize(len);
+    return s;
 }
 
-static HWND MakeCombo(HWND parent, HINSTANCE hi,
-                       int x, int y, int w, int h, HFONT font, UINT id) {
-    HWND hw = CreateWindowExW(0, L"COMBOBOX", L"",
-                               WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST|WS_VSCROLL,
-                               x, y, w, h + 200, parent, (HMENU)(UINT_PTR)id, hi, nullptr);
-    SendMessageW(hw, WM_SETFONT, (WPARAM)font, TRUE);
-    return hw;
+static bool IsInputControl(HWND h) {
+    wchar_t cls[64] = {};
+    GetClassNameW(h, cls, 64);
+    return !lstrcmpiW(cls, L"EDIT") || !lstrcmpiW(cls, L"COMBOBOX") || !lstrcmpiW(cls, L"ComboLBox");
 }
 
-static HWND MakeButton(HWND parent, HINSTANCE hi, const wchar_t* text,
-                        int x, int y, int w, int h, HFONT font, UINT id, bool ownerDraw = false) {
-    DWORD style = WS_CHILD | WS_VISIBLE | (ownerDraw ? BS_OWNERDRAW : BS_PUSHBUTTON);
-    HWND hw = CreateWindowExW(0, L"BUTTON", text, style,
-                               x, y, w, h, parent, (HMENU)(UINT_PTR)id, hi, nullptr);
-    SendMessageW(hw, WM_SETFONT, (WPARAM)font, TRUE);
-    return hw;
-}
-
-static HWND MakeCheck(HWND parent, HINSTANCE hi, const wchar_t* text,
-                       int x, int y, int w, int h, HFONT font, UINT id, bool checked = false) {
-    HWND hw = CreateWindowExW(0, L"BUTTON", text, WS_CHILD|WS_VISIBLE|BS_AUTOCHECKBOX,
-                               x, y, w, h, parent, (HMENU)(UINT_PTR)id, hi, nullptr);
-    SendMessageW(hw, WM_SETFONT, (WPARAM)font, TRUE);
-    if (checked) SendMessageW(hw, BM_SETCHECK, BST_CHECKED, 0);
-    return hw;
-}
-
-static HWND MakeRadio(HWND parent, HINSTANCE hi, const wchar_t* text,
-                       int x, int y, int w, int h, HFONT font, UINT id, bool first = false) {
-    DWORD style = WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON;
-    if (first) style |= WS_GROUP;
-    HWND hw = CreateWindowExW(0, L"BUTTON", text, style,
-                               x, y, w, h, parent, (HMENU)(UINT_PTR)id, hi, nullptr);
-    SendMessageW(hw, WM_SETFONT, (WPARAM)font, TRUE);
-    return hw;
-}
+// Volume types that can be forced; the first entry is "detect"
+static const wchar_t* const kTypes[] = { L"", L"luks", L"lvm", L"ext4", L"xfs", L"btrfs", L"ntfs", L"exfat", L"vfat" };
 
 // ── Register & Create ────────────────────────────────────
 
@@ -73,16 +49,16 @@ bool AppWindow::Register(HINSTANCE hInst) {
     wc.lpszClassName = CLASS_NAME;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr; // we paint ourselves
-    wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hIcon = LoadIconW(hInst, MAKEINTRESOURCEW(IDI_APP));
     return RegisterClassExW(&wc) != 0;
 }
 
 bool AppWindow::Create(HINSTANCE hInst) {
     m_hInst = hInst;
     int sx = GetSystemMetrics(SM_CXSCREEN), sy = GetSystemMetrics(SM_CYSCREEN);
-    m_hwnd = CreateWindowExW(0, CLASS_NAME,
+    m_hwnd = CreateWindowExW(rtl() ? (WS_EX_LAYOUTRTL | WS_EX_RTLREADING) : 0, CLASS_NAME,
         L"WSL Partition Manager",
-        WS_OVERLAPPEDWINDOW,
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         (sx - Theme::WIN_W) / 2, (sy - Theme::WIN_H) / 2,
         Theme::WIN_W, Theme::WIN_H,
         nullptr, nullptr, hInst, this);
@@ -108,22 +84,35 @@ LRESULT CALLBACK AppWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+struct KeyRequest { bool retry; std::string key; };
+
 LRESULT AppWindow::handleMsg(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE:     onCreate(); return 0;
-    case WM_SIZE:       onSize(LOWORD(lp), HIWORD(lp)); return 0;
-    case WM_COMMAND:    onCommand(LOWORD(wp), HIWORD(wp), (HWND)lp); return 0;
-    case WM_DRAWITEM:   onDrawItem((DRAWITEMSTRUCT*)lp); return TRUE;
+    case WM_SIZE:       if (wp != SIZE_MINIMIZED) layout(); return 0;
+    case WM_COMMAND:    onCommand(LOWORD(wp), HIWORD(wp)); return 0;
+    case WM_SETFOCUS:   SetFocus(m_list); return 0;
+    case WM_GETMINMAXINFO:
+        ((MINMAXINFO*)lp)->ptMinTrackSize = { 800, 520 };
+        return 0;
+    case WM_DRAWITEM: {
+        auto* dis = (DRAWITEMSTRUCT*)lp;
+        if (dis->CtlType == ODT_LISTBOX) drawRow(dis); else drawButton(dis);
+        return TRUE;
+    }
+    case WM_MEASUREITEM: {
+        auto* mi = (MEASUREITEMSTRUCT*)lp;
+        const auto kind = mi->itemID < m_rows.size() ? m_rows[mi->itemID].kind : Row::Note;
+        mi->itemHeight = kind == Row::Disk ? 46 : kind == Row::Volume ? 54 : 32;
+        return TRUE;
+    }
     case WM_ERASEBKGND: {
-        HDC hdc = (HDC)wp;
         RECT rc; GetClientRect(m_hwnd, &rc);
-        FillRect(hdc, &rc, m_brBg);
-        // Sidebar area
-        RECT sb = rc; sb.right = Theme::SIDEBAR_W;
-        FillRect(hdc, &sb, m_brSidebar);
-        // Toolbar area
-        RECT tb = rc; tb.left = 0; tb.bottom = Theme::TOOLBAR_H;
-        FillRect(hdc, &tb, m_brDark);
+        FillRect((HDC)wp, &rc, Theme::windowBrush());
+        RECT band = rc; band.bottom = Theme::BAR_H;
+        FillRect((HDC)wp, &band, Theme::toolbarBrush());
+        band = rc; band.top = rc.bottom - Theme::BAR_H;
+        FillRect((HDC)wp, &band, Theme::toolbarBrush());
         return 1;
     }
     case WM_CTLCOLORSTATIC:
@@ -131,816 +120,700 @@ LRESULT AppWindow::handleMsg(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLORLISTBOX:
     case WM_CTLCOLORBTN:
         return (LRESULT)onCtlColor((HDC)wp, (HWND)lp, msg);
+    case WM_SETTINGCHANGE:
+        // The system switched light/dark: only the "system" theme follows it
+        if (lp && Theme::mode() == L"system" && lstrcmpiW((const wchar_t*)lp, L"ImmersiveColorSet") == 0)
+            rebuildControls();
+        break;
+    case WM_APP_PREFS_CHANGED:  // the settings dialog picked a language or theme
+        rebuildControls();
+        return 0;
+    case WM_DEVICECHANGE:
+        // Comes in bursts while a disk is being set up
+        if (wp == DBT_DEVNODES_CHANGED) SetTimer(m_hwnd, IDT_RESCAN, 1500, nullptr);
+        return TRUE;
+    case WM_TIMER:
+        KillTimer(m_hwnd, wp);
+        scan();
+        return 0;
     case WM_APP_DISKS_LOADED:
-        if (m_terminating) return 0;
-        refreshDisksUI(); return 0; // m_disks already filled by the background thread
-    case WM_APP_DISTROS_LOADED:
-        if (m_terminating) return 0;
-        SendMessageW(m_comboDistro, CB_RESETCONTENT, 0, 0);
-        for (auto& [name, isDef] : m_distros) {
-            SendMessageW(m_comboDistro, CB_ADDSTRING, 0, (LPARAM)name.c_str());
-            if (isDef) {
-                int cnt = (int)SendMessageW(m_comboDistro, CB_GETCOUNT, 0, 0);
-                SendMessageW(m_comboDistro, CB_SETCURSEL, cnt - 1, 0);
-            }
-        }
-        if (m_distros.empty())
-            SendMessageW(m_comboDistro, CB_ADDSTRING, 0, (LPARAM)L"Not found");
-        setStatus(L"WSL distributions loaded");
+        onDisksLoaded(std::move(*std::unique_ptr<std::vector<DiskInfo>>((std::vector<DiskInfo>*)lp)));
         return 0;
-    case WM_APP_ENV_CHECKED:
-        if (m_terminating) return 0;
-        setStatus(L"WSL2 is not installed or not available");
-        MessageBoxW(m_hwnd,
-            L"WSL2 was not found on this system.\n\n"
-            L"Install it with:  wsl --install\n"
-            L"then restart this application.",
-            L"WSL2 not found", MB_ICONERROR);
-        return 0;
-    case WM_APP_MOUNT_DONE: {
-        if (m_terminating) return 0;
-        auto* data = (std::pair<bool, std::wstring>*)lp;
-        setStatus(data->second);
-        busy(false);
-        EnableWindow(m_btnMount, TRUE);
-        SetWindowTextW(m_btnMount, L"\U0001F517  Mount Volume");
-        if (data->first) {
-            updateMountedList();
-        } else if (!data->second.empty()) {
-            MessageBoxW(m_hwnd, data->second.c_str(), L"Mount Error", MB_ICONERROR);
-        }
-        delete data;
+    case WM_APP_DISTROS_LOADED: {
+        std::unique_ptr<std::vector<std::pair<std::wstring, bool>>> distros((std::vector<std::pair<std::wstring, bool>>*)lp);
+        if (*distros != m_distros) { m_distros = std::move(*distros); fillDistros(); }
+        if (m_distros.empty() && !m_scanned)
+            MessageBoxW(m_hwnd, tr(S_WSL_MISSING_BODY), tr(S_T_WSL_MISSING), MB_ICONERROR);
         return 0;
     }
-    case WM_APP_UNMOUNT_DONE: {
-        if (m_terminating) return 0;
-        auto* data = (std::pair<bool, std::wstring>*)lp;
-        setStatus(data->second);
-        busy(false);
-        updateMountedList();
-        delete data;
+    case WM_APP_SCAN_DONE:
+        m_scanning = false;
+        if (!m_scanned) setStatus(wp ? trf(S_STATUS_RESTORED_MOUNTS, (int)wp) : tr(S_STATUS_READY));
+        m_scanned = true;
+        EnableWindow(m_btnCompact, !m_busy);
+        rebuildRows();
+        if (m_scanAgain && !m_busy) scan();
+        return 0;
+    case WM_APP_OP_DONE: {
+        std::unique_ptr<std::wstring> text((std::wstring*)lp);
+        setBusy(false);
+        setStatus(text->empty() ? tr(S_STATUS_CANCELLED) : *text);
+        rebuildRows();
+        if (!wp) m_closeWhenIdle = false;  // stay open: there is something to deal with
+        if (!wp && !text->empty()) MessageBoxW(m_hwnd, text->c_str(), tr(S_T_ERROR), MB_ICONERROR);
+        if (m_closeWhenIdle) PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
+        else scan();
         return 0;
     }
-    case WM_APP_COMPACT_PROGRESS: {
-        if (m_terminating) return 0;
-        if (m_progressMarquee) {
-            // First percentage arrived — switch marquee to a real progress bar
+    case WM_APP_OPEN_VOLUME: {
+        std::unique_ptr<std::pair<std::wstring, std::wstring>> v((std::pair<std::wstring, std::wstring>*)lp);
+        m_ops.openInExplorer(v->first, v->second);
+        return 0;
+    }
+    case WM_APP_PROGRESS: {
+        // The first percentage turns the running stripe into a real progress bar
+        const LONG_PTR style = GetWindowLongPtrW(m_progress, GWL_STYLE);
+        if (style & PBS_MARQUEE) {
             SendMessageW(m_progress, PBM_SETMARQUEE, FALSE, 0);
-            SetWindowLongPtrW(m_progress, GWL_STYLE,
-                GetWindowLongPtrW(m_progress, GWL_STYLE) & ~PBS_MARQUEE);
-            m_progressMarquee = false;
+            SetWindowLongPtrW(m_progress, GWL_STYLE, style & ~PBS_MARQUEE);
         }
         SendMessageW(m_progress, PBM_SETPOS, wp, 0);
         return 0;
     }
-    case WM_APP_COMPACT_DONE: {
-        if (m_terminating) return 0;
-        auto* data = (std::pair<bool, std::wstring>*)lp;
-        setStatus(data->second);
-        busy(false);
-        EnableWindow(m_btnCompact, TRUE);
-        SetWindowTextW(m_btnCompact, L"\U0001F5DC Compact VHDX");
-        MessageBoxW(m_hwnd, data->second.c_str(), L"Compact VHDX",
-                    data->first ? MB_ICONINFORMATION : MB_ICONERROR);
-        updateMountedList(); // wsl --shutdown killed any mounts
-        delete data;
+    case WM_APP_COMMAND_LOG:
+        appendLog(*std::unique_ptr<std::wstring>((std::wstring*)lp));
         return 0;
-    }
-    case WM_APP_COMMAND_LOG: {
-        std::wstring* p = (std::wstring*)lp;
-        appendLog(*p);
-        delete p;
-        return 0;
-    }
-    case WM_NOTIFY: {
-        auto* nm = (NMHDR*)lp;
-        if (nm->idFrom == IDC_MOUNTED_LV) {
-            if (nm->code == LVN_ITEMCHANGED) updateSelButtons();
-            if (nm->code == NM_DBLCLK) {
-                int sel = ListView_GetNextItem(m_lvMounted, -1, LVNI_SELECTED);
-                if (sel >= 0) doOpen(sel);
-            }
-        }
-        break;
-    }
-    case WM_CLOSE: onDestroy(); return 0;
+    case WM_APP_ASK_KEY:
+        return DialogBoxParamW(m_hInst, MAKEINTRESOURCEW(IDD_DIALOG_PASSWORD), m_hwnd, PasswordDlgProc, lp) == IDOK;
+    case WM_APP_CONFIRM:
+        return MessageBoxW(m_hwnd, (const wchar_t*)lp, tr(S_T_CONFIRM),
+                           MB_YESNO | (wp ? MB_ICONWARNING | MB_DEFBUTTON2 : MB_ICONQUESTION)) == IDYES;
+    case WM_CLOSE: onClose(); return 0;
     case WM_DESTROY: PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(m_hwnd, msg, wp, lp);
 }
 
-// ── Helper to update disk UI ─────────────────────────────
-void AppWindow::refreshDisksUI() {
-    SendMessageW(m_diskLB, LB_RESETCONTENT, 0, 0);
-    SendMessageW(m_comboDisk, CB_RESETCONTENT, 0, 0);
-    for (auto& d : m_disks) {
-        auto name = d.displayName();
-        if (d.isSystem || d.isBoot) name += L" \u26A0";
-        SendMessageW(m_diskLB, LB_ADDSTRING, 0, (LPARAM)name.c_str());
-        SendMessageW(m_comboDisk, CB_ADDSTRING, 0, (LPARAM)name.c_str());
-    }
-    if (!m_disks.empty()) {
-        SendMessageW(m_comboDisk, CB_SETCURSEL, 0, 0);
-        SendMessageW(m_diskLB, LB_SETCURSEL, 0, 0);
-        onDiskSelected(0);
-    }
-    wchar_t buf[64];
-    swprintf_s(buf, 64, L"Found %d disk(s)", (int)m_disks.size());
-    setStatus(buf);
-}
-
-// ── onCreate ─────────────────────────────────────────────
+// ── Controls ─────────────────────────────────────────────
 
 void AppWindow::onCreate() {
-    // Dark title bar (disable for light theme)
-    BOOL useDarkMode = FALSE;
-    DwmSetWindowAttribute(m_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &useDarkMode, sizeof(useDarkMode));
-
-    // Brushes
-    m_brBg      = CreateSolidBrush(Theme::BG_PRIMARY);
-    m_brInput   = CreateSolidBrush(Theme::BG_INPUT);
-    m_brSidebar = CreateSolidBrush(Theme::BG_SIDEBAR);
-    m_brDark    = CreateSolidBrush(Theme::BG_DARK);
-
-    // Fonts
+    // The shell UI font: it carries cyrillic and arabic, and windows links the CJK
+    // glyphs into it, so one font covers every translation.
     LOGFONTW lf{};
     lf.lfHeight = -14; lf.lfWeight = FW_NORMAL; wcscpy_s(lf.lfFaceName, L"Segoe UI");
     m_font = CreateFontIndirectW(&lf);
     lf.lfWeight = FW_BOLD;
     m_fontBold = CreateFontIndirectW(&lf);
+    lf.lfWeight = FW_NORMAL; lf.lfHeight = -12;
+    m_fontSmall = CreateFontIndirectW(&lf);
+    lf.lfHeight = -22; wcscpy_s(lf.lfFaceName, L"Segoe MDL2 Assets");
+    m_fontIcon = CreateFontIndirectW(&lf);
 
-    auto hi = m_hInst;
-    int M = Theme::MARGIN, G = Theme::GAP, CH = Theme::CTRL_H;
-    int SB = Theme::SIDEBAR_W;
-    int TH = Theme::TOOLBAR_H;
-
-    // ── Toolbar ──
-    int tx = SB + M;
-    m_btnRefresh = MakeButton(m_hwnd, hi, L"\U0001F504 Refresh", tx, 6, 110, 30, m_font, IDC_BTN_REFRESH, true);
-    m_btnUnmountAll = MakeButton(m_hwnd, hi, L"\u23CF Unmount All", tx+116, 6, 170, 30, m_font, IDC_BTN_UNMOUNT_ALL, true);
-    m_btnCompact = MakeButton(m_hwnd, hi, L"\U0001F5DC Compact VHDX", tx+292, 6, 170, 30, m_font, IDC_BTN_COMPACT, true);
-
-    // Progress bar for long operations (hidden until needed)
-    m_progress = CreateWindowExW(0, PROGRESS_CLASSW, L"",
-        WS_CHILD | PBS_MARQUEE | PBS_SMOOTH,
-        tx + 468, 10, 220, 22, m_hwnd, (HMENU)(UINT_PTR)IDC_PROGRESS, hi, nullptr);
-    SendMessageW(m_progress, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
-
-    // ── Sidebar ──
-    MakeLabel(m_hwnd, hi, L"\U0001F4BF  Physical Disks", M, TH + M, SB - 2*M, 20, m_fontBold);
-    m_diskLB = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"",
-        WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,
-        M, TH + M + 24, SB - 2*M, 400, m_hwnd, (HMENU)(UINT_PTR)IDC_DISK_LISTBOX, hi, nullptr);
-    SendMessageW(m_diskLB, WM_SETFONT, (WPARAM)m_font, TRUE);
-
-    // ── Right panel ──
-    int rx = SB + M;
-    int ry = TH + M;
-    int rw = 0; // computed in onSize
-
-    // Section: Mount
-    MakeLabel(m_hwnd, hi, L"\U0001F517  Mount Volume", rx, ry, 400, 22, m_fontBold);
-    ry += 26;
-
-    // Row: Disk + Partition combos
-    MakeLabel(m_hwnd, hi, L"Disk:", rx, ry, 40, CH, m_font);
-    m_comboDisk = MakeCombo(m_hwnd, hi, rx + 44, ry - 2, 300, CH, m_font, IDC_COMBO_DISK);
-    MakeLabel(m_hwnd, hi, L"Partition:", rx + 350, ry, 55, CH, m_font);
-    m_comboPart = MakeCombo(m_hwnd, hi, rx + 408, ry - 2, 300, CH, m_font, IDC_COMBO_PARTITION);
-    ry += CH + G + 4;
-
-    // Row: Volume type radios
-    MakeLabel(m_hwnd, hi, L"Volume Type:", rx, ry, 80, CH, m_font);
-    ry += CH + 2;
-    struct { const wchar_t* t; UINT id; } types[] = {
-        {L"\U0001F50D Auto",  IDC_RADIO_AUTO},  {L"\U0001F512 LUKS", IDC_RADIO_LUKS},
-        {L"\U0001F4E6 LVM",   IDC_RADIO_LVM},   {L"\U0001F4C1 ext4", IDC_RADIO_EXT4},
-        {L"\U0001F4C1 xfs",   IDC_RADIO_XFS},   {L"\U0001F4C1 btrfs",IDC_RADIO_BTRFS},
-        {L"\U0001F4C1 ntfs",  IDC_RADIO_NTFS},  {L"\U0001F4C1 vfat", IDC_RADIO_VFAT},
-    };
-    for (int i = 0; i < 8; i++) {
-        int col = i % 4, row = i / 4;
-        m_radios[i] = MakeRadio(m_hwnd, hi, types[i].t,
-                                 rx + col * 140, ry + row * (CH + 2),
-                                 135, CH, m_font, types[i].id, i == 0);
-    }
-    SendMessageW(m_radios[0], BM_SETCHECK, BST_CHECKED, 0);
-    ry += 2 * (CH + 2) + G;
-
-    // Row: LUKS password (REMOVED FROM MAIN WINDOW, NOW MODAL)
-    ry += G; 
-    m_lblKey = MakeLabel(m_hwnd, hi, L"Or keyfile:", rx, ry, 100, CH, m_font);
-    m_editKey = MakeEdit(m_hwnd, hi, L"", rx + 104, ry - 2, 370, CH + 4, m_font, IDC_EDIT_KEYFILE);
-    m_btnKey = MakeButton(m_hwnd, hi, L"\U0001F4C2", rx + 480, ry - 2, 36, CH + 4, m_font, IDC_BTN_BROWSE_KEY);
-    ry += CH + G + 2;
-    showLUKS(false); // hide initially
-
-    // Row: Mount point + Distro
-    MakeLabel(m_hwnd, hi, L"Mount point:", rx, ry, 155, CH, m_font);
-    m_editMP = MakeEdit(m_hwnd, hi, L"/mnt/data", rx + 158, ry - 2, 170, CH + 4, m_font, IDC_EDIT_MOUNTPOINT);
-    m_btnCreateDir = MakeButton(m_hwnd, hi, L"\U0001F4C1", rx + 332, ry - 2, 32, CH + 4, m_font, IDC_BTN_CREATE_DIR);
-    MakeLabel(m_hwnd, hi, L"Distribution:", rx + 372, ry, 100, CH, m_font);
-    m_comboDistro = MakeCombo(m_hwnd, hi, rx + 472, ry - 2, 202, CH, m_font, IDC_COMBO_DISTRO);
-    ry += CH + G + 4;
-
-    // Row: Checkboxes
-    m_chkShortcut = MakeCheck(m_hwnd, hi, L"\U0001F4CC Create Explorer Shortcut",
-                               rx, ry, 280, CH, m_font, IDC_CHECK_SHORTCUT, true);
-    m_chkRO = MakeCheck(m_hwnd, hi, L"\U0001F512 Read Only",
-                         rx + 290, ry, 200, CH, m_font, IDC_CHECK_READONLY, true);
-    ry += CH + G + 4;
-
-    // Mount button
-    m_btnMount = MakeButton(m_hwnd, hi, L"\U0001F517  Mount Volume",
-                             rx, ry, 400, Theme::MOUNT_BTN_H, m_fontBold, IDC_BTN_MOUNT, true);
-    ry += Theme::MOUNT_BTN_H + M + 4;
-
-    // ── Mounted Volumes Section ──
-    MakeLabel(m_hwnd, hi, L"\U0001F4CB  Mounted Volumes", rx, ry, 300, 22, m_fontBold);
-    ry += 26;
-
-    m_lvMounted = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
-        WS_CHILD|WS_VISIBLE|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS|LVS_NOSORTHEADER,
-        rx, ry, 700, 140, m_hwnd, (HMENU)(UINT_PTR)IDC_MOUNTED_LV, hi, nullptr);
-    SendMessageW(m_lvMounted, WM_SETFONT, (WPARAM)m_font, TRUE);
-    ListView_SetExtendedListViewStyle(m_lvMounted, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-
-    // Theme for ListView (light)
-    SetWindowTheme(m_lvMounted, L"Explorer", nullptr);
-    ListView_SetBkColor(m_lvMounted, Theme::BG_INPUT);
-    ListView_SetTextBkColor(m_lvMounted, Theme::BG_INPUT);
-    ListView_SetTextColor(m_lvMounted, Theme::TEXT_PRI);
-
-    // Columns
-    LVCOLUMNW col{};
-    col.mask = LVCF_TEXT | LVCF_WIDTH;
-    col.pszText = (LPWSTR)L"Device"; col.cx = 200; ListView_InsertColumn(m_lvMounted, 0, &col);
-    col.pszText = (LPWSTR)L"Type";        col.cx = 80;  ListView_InsertColumn(m_lvMounted, 1, &col);
-    col.pszText = (LPWSTR)L"Mount Point"; col.cx = 200; ListView_InsertColumn(m_lvMounted, 2, &col);
-    col.pszText = (LPWSTR)L"Distribution"; col.cx = 120; ListView_InsertColumn(m_lvMounted, 3, &col);
-
-    ry += 146;
-    m_btnUnmount = MakeButton(m_hwnd, hi, L"\u23CF Unmount", rx, ry, 130, Theme::BTN_H, m_font, IDC_BTN_UNMOUNT_SEL, true);
-    m_btnEject   = MakeButton(m_hwnd, hi, L"\U0001F5D1 Eject",   rx+136, ry, 100, Theme::BTN_H, m_font, IDC_BTN_EJECT_SEL, true);
-    m_btnOpen    = MakeButton(m_hwnd, hi, L"\U0001F4C2 Open",   rx+242, ry, 100, Theme::BTN_H, m_font, IDC_BTN_OPEN_SEL, true);
-    updateSelButtons();
-    ry += 40;
-
-    // ── Log Section ──
-    MakeLabel(m_hwnd, hi, L"\U0001F50D  Command Log (debug)", rx, ry, 300, 22, m_fontBold);
-    MakeButton(m_hwnd, hi, L"\U0001F4CB Copy", rx + 310, ry - 2, 80, 22, m_font, IDC_BTN_COPY_LOG, true);
-    ry += 24;
-    m_editLog = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
-        WS_CHILD|WS_VISIBLE|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY,
-        rx, ry, 700, 100, m_hwnd, (HMENU)(UINT_PTR)IDC_EDIT_LOG, hi, nullptr);
-    SendMessageW(m_editLog, WM_SETFONT, (WPARAM)m_font, TRUE);
-    SendMessageW(m_editLog, EM_SETLIMITTEXT, 0, 0); // Remove limit
-
-    // ── Status bar ──
-    m_statusBar = CreateWindowExW(0, STATUSCLASSNAMEW, L"",
-        WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
-        0, 0, 0, 0, m_hwnd, (HMENU)(UINT_PTR)IDC_STATUSBAR, hi, nullptr);
-    SendMessageW(m_statusBar, SB_SETBKCOLOR, 0, Theme::BG_DARK);
-
-    setStatus(L"Initializing...");
+    createControls();
+    applyTheme();
+    setStatus(tr(S_STATUS_REFRESHING));
 
     m_ops.bridge.setLogWindow(m_hwnd);
-
-    // Load data in background
-    m_pendingThreads++;
-    std::thread([this]() { initEnv(); m_pendingThreads--; }).detach();
+    const HWND hwnd = m_hwnd;
+    m_ops.askKey = [hwnd](bool retry, std::string& key) {
+        KeyRequest req{ retry, {} };
+        const bool ok = SendMessageW(hwnd, WM_APP_ASK_KEY, 0, (LPARAM)&req) != 0;
+        key = req.key;
+        SecureZeroMemory(req.key.data(), req.key.size());
+        return ok;
+    };
+    m_ops.confirm = [hwnd](const std::wstring& text, bool risky) {
+        return SendMessageW(hwnd, WM_APP_CONFIRM, risky, (LPARAM)text.c_str()) != 0;
+    };
+    scan();
 }
 
-// ── Dark theming ─────────────────────────────────────────
+void AppWindow::createControls() {
+    auto make = [&](const wchar_t* cls, const std::wstring& text, DWORD style, UINT id, DWORD ex = 0) {
+        return MakeControl(m_hwnd, m_hInst, cls, text, style, id, m_font, ex);
+    };
+    const DWORD button = BS_OWNERDRAW | WS_TABSTOP, check = BS_AUTOCHECKBOX | WS_TABSTOP;
+    const DWORD combo = CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP;
+
+    m_lblDisks = make(L"STATIC", tr(S_DISKS), SS_LEFT | SS_CENTERIMAGE, 0);
+    SendMessageW(m_lblDisks, WM_SETFONT, (WPARAM)m_fontBold, TRUE);
+    m_btnRefresh  = make(L"BUTTON", tr(S_REFRESH), button, IDC_BTN_REFRESH);
+    m_btnCompact  = make(L"BUTTON", tr(S_COMPACT_VHDX), button, IDC_BTN_COMPACT);
+    m_btnSettings = make(L"BUTTON", tr(S_SETTINGS), button, IDC_BTN_SETTINGS);
+
+    m_list = make(L"LISTBOX", L"", LBS_OWNERDRAWVARIABLE | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP,
+                  IDC_LIST);
+    SetWindowSubclass(m_list, ListProc, 0, (DWORD_PTR)this);
+
+    m_chkRO = make(L"BUTTON", tr(S_READ_ONLY), check, IDC_CHECK_READONLY);
+    m_chkOpen = make(L"BUTTON", tr(S_OPEN_AFTER), check, IDC_CHECK_OPEN);
+    SendMessageW(m_chkRO, BM_SETCHECK, BST_CHECKED, 0);
+    if (Prefs::read(L"OpenAfter", L"1") == L"1") SendMessageW(m_chkOpen, BM_SETCHECK, BST_CHECKED, 0);
+    m_btnAdvanced = make(L"BUTTON", L"", button, IDC_BTN_ADVANCED);
+
+    m_lblType = make(L"STATIC", tr(S_VOLUME_TYPE), SS_LEFT | SS_CENTERIMAGE, 0);
+    m_comboType = make(L"COMBOBOX", L"", combo, IDC_COMBO_TYPE);
+    for (auto t : kTypes) SendMessageW(m_comboType, CB_ADDSTRING, 0, (LPARAM)(*t ? t : tr(S_TYPE_AUTO)));
+    SendMessageW(m_comboType, CB_SETCURSEL, 0, 0);
+    m_lblMP = make(L"STATIC", tr(S_MOUNT_POINT), SS_LEFT | SS_CENTERIMAGE, 0);
+    m_editMP = make(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_EDIT_MOUNTPOINT, WS_EX_CLIENTEDGE);
+    SendMessageW(m_editMP, EM_SETCUEBANNER, TRUE, (LPARAM)tr(S_MP_AUTO));
+    m_lblDistro = make(L"STATIC", tr(S_DISTRIBUTION), SS_LEFT | SS_CENTERIMAGE, 0);
+    m_comboDistro = make(L"COMBOBOX", L"", combo, IDC_COMBO_DISTRO);
+
+    m_editLog = make(L"EDIT", L"", ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL | WS_TABSTOP, IDC_EDIT_LOG);
+    SendMessageW(m_editLog, EM_SETLIMITTEXT, 0, 0);  // no limit
+    SendMessageW(m_editLog, EM_SETMARGINS, EC_LEFTMARGIN, Theme::MARGIN);
+    m_status = make(L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS, IDC_STATUS);
+    m_progress = make(PROGRESS_CLASSW, L"", PBS_SMOOTH, IDC_PROGRESS);
+    SendMessageW(m_progress, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
+    m_btnCopy = make(L"BUTTON", tr(S_COPY), button, IDC_BTN_COPY_LOG);
+    m_btnLog = make(L"BUTTON", L"", button, IDC_BTN_LOG);
+
+    setBusy(m_busy);
+    layout();
+}
+
+void AppWindow::layout() {
+    if (!m_btnLog) return;  // WM_SIZE before the controls exist
+    using namespace Theme;
+    RECT rc; GetClientRect(m_hwnd, &rc);
+    const int w = rc.right, h = rc.bottom, pad = (BAR_H - BTN_H) / 2;
+
+    SetWindowTextW(m_btnAdvanced, (std::wstring(m_advanced ? L"▾  " : L"▸  ") + tr(S_ADVANCED)).c_str());
+    SetWindowTextW(m_btnLog, (std::wstring(m_logOpen ? L"▾  " : L"▴  ") + tr(S_COMMAND_LOG)).c_str());
+
+    auto place = [&](HWND c, int x, int y, int cw, int ch, bool show = true) {
+        SetWindowPos(c, nullptr, x, y, cw, ch, SWP_NOZORDER | SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+    };
+    // Every control is as wide as its own text, so no translation is clipped
+    auto width = [&](HWND c, int extra) { return textWidth(m_font, ControlText(c).c_str()) + extra; };
+    auto placeRight = [&](HWND c, int& x, int y, bool show = true) {
+        const int cw = width(c, 28);
+        x -= cw;
+        place(c, x, y, cw, BTN_H, show);
+        x -= GAP;
+    };
+
+    int x = w - MARGIN;
+    for (HWND c : { m_btnSettings, m_btnCompact, m_btnRefresh }) placeRight(c, x, pad);
+    place(m_lblDisks, MARGIN, pad, max(0, x - MARGIN), BTN_H);
+
+    int bottom = h - BAR_H;
+    x = w - MARGIN;
+    placeRight(m_btnLog, x, bottom + pad);
+    if (m_logOpen) placeRight(m_btnCopy, x, bottom + pad);
+    else ShowWindow(m_btnCopy, SW_HIDE);
+    if (m_busy) { x -= 160; place(m_progress, x, bottom + BAR_H / 2 - 4, 160, 8); x -= MARGIN; }
+    else ShowWindow(m_progress, SW_HIDE);
+    place(m_status, MARGIN, bottom + pad, max(0, x - MARGIN), BTN_H);
+
+    if (m_logOpen) bottom -= LOG_H;
+    place(m_editLog, 0, bottom, w, LOG_H, m_logOpen);
+
+    if (m_advanced) {
+        bottom -= BAR_H;
+        x = MARGIN;
+        auto field = [&](HWND label, HWND ctl, int cw, bool isCombo) {
+            const int lw = width(label, 6);
+            place(label, x, bottom + pad - 3, lw, BTN_H);
+            x += lw + GAP;
+            // The height given to a combo box is that of its open list
+            place(ctl, x, bottom + pad, cw, isCombo ? 260 : 25);
+            x += cw + MARGIN;
+        };
+        field(m_lblType, m_comboType, 110, true);
+        field(m_lblMP, m_editMP, 150, false);
+        field(m_lblDistro, m_comboDistro, max(110, min(200, w - x - width(m_lblDistro, 6) - GAP - MARGIN)), true);
+    } else {
+        for (HWND c : { m_lblType, m_comboType, m_lblMP, m_editMP, m_lblDistro, m_comboDistro }) ShowWindow(c, SW_HIDE);
+    }
+
+    bottom -= BAR_H;
+    x = MARGIN;
+    for (HWND c : { m_chkRO, m_chkOpen }) {
+        const int cw = width(c, 26);
+        place(c, x, bottom + pad, cw, BTN_H);
+        x += cw + MARGIN;
+    }
+    x = w - MARGIN;
+    placeRight(m_btnAdvanced, x, bottom + pad);
+
+    place(m_list, 0, BAR_H, w, max(0, bottom - BAR_H));
+    InvalidateRect(m_hwnd, nullptr, TRUE);
+    InvalidateRect(m_list, nullptr, TRUE);  // the row buttons are aligned to its right edge
+}
+
+// A new language needs new texts and a new theme needs the controls created under the
+// new app mode: both are simplest to get right by building everything again.
+void AppWindow::rebuildControls() {
+    const bool readOnly = checked(m_chkRO);
+    const LRESULT type = SendMessageW(m_comboType, CB_GETCURSEL, 0, 0);
+    const std::wstring mp = ControlText(m_editMP), log = ControlText(m_editLog), status = ControlText(m_status);
+
+    // Arabic mirrors the whole client area, the way the shell does on an arabic system
+    LONG ex = GetWindowLongW(m_hwnd, GWL_EXSTYLE);
+    ex = rtl() ? (ex | WS_EX_LAYOUTRTL) : (ex & ~WS_EX_LAYOUTRTL);
+    SetWindowLongW(m_hwnd, GWL_EXSTYLE, ex);
+
+    m_btnLog = nullptr;
+    for (HWND child; (child = GetWindow(m_hwnd, GW_CHILD)) != nullptr;) DestroyWindow(child);
+    createControls();
+    applyTheme();
+
+    SendMessageW(m_chkRO, BM_SETCHECK, readOnly ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(m_comboType, CB_SETCURSEL, type, 0);
+    SetWindowTextW(m_editMP, mp.c_str());
+    SetWindowTextW(m_status, status.c_str());
+    appendLog(log);
+    fillDistros();
+    rebuildRows();
+}
+
+void AppWindow::applyTheme() {
+    Theme::initProcess();   // dark message boxes and combo drop-downs
+    Theme::applyWindow(m_hwnd);
+    EnumChildWindows(m_hwnd, [](HWND child, LPARAM) -> BOOL {
+        Theme::applyControl(child, IsInputControl(child));
+        return TRUE;
+    }, 0);
+    Theme::applyControl(m_editLog, false);  // the dark scroll bar comes with the Explorer theme
+    // The themed progress bar ignores colors
+    SetWindowTheme(m_progress, L"", L"");
+    SetWindowLongW(m_progress, GWL_EXSTYLE, GetWindowLongW(m_progress, GWL_EXSTYLE) & ~WS_EX_STATICEDGE);
+    SetWindowPos(m_progress, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    SendMessageW(m_progress, PBM_SETBARCOLOR, 0, Theme::palette().accent);
+    SendMessageW(m_progress, PBM_SETBKCOLOR, 0, Theme::palette().button);
+    RedrawWindow(m_hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+}
 
 HBRUSH AppWindow::onCtlColor(HDC hdc, HWND ctl, UINT msg) {
-    if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN) {
-        SetTextColor(hdc, Theme::TEXT_PRI);
-        SetBkMode(hdc, TRANSPARENT);
-        // Check if control is in sidebar area
-        RECT rc; GetWindowRect(ctl, &rc);
-        POINT pt = {rc.left, rc.top}; ScreenToClient(m_hwnd, &pt);
-        if (pt.x < Theme::SIDEBAR_W) return m_brSidebar;
-        if (pt.y < Theme::TOOLBAR_H) return m_brDark;
-        return m_brBg;
+    const auto& p = Theme::palette();
+    SetTextColor(hdc, p.text);
+    // A read-only edit asks for the static color
+    if (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX || ctl == m_editLog) {
+        SetBkColor(hdc, p.surface);
+        return Theme::surfaceBrush();
     }
-    if (msg == WM_CTLCOLOREDIT) {
-        SetTextColor(hdc, Theme::TEXT_PRI);
-        SetBkColor(hdc, Theme::BG_INPUT);
-        return m_brInput;
-    }
-    if (msg == WM_CTLCOLORLISTBOX) {
-        SetTextColor(hdc, Theme::TEXT_PRI);
-        SetBkColor(hdc, Theme::BG_INPUT);
-        return m_brInput;
-    }
-    return nullptr;
+    const bool band = ctl == m_lblDisks || ctl == m_status || ctl == m_btnRefresh || ctl == m_btnCompact ||
+                      ctl == m_btnSettings || ctl == m_btnLog || ctl == m_btnCopy;
+    SetBkColor(hdc, band ? p.toolbar : p.window);
+    return band ? Theme::toolbarBrush() : Theme::windowBrush();
 }
 
-void AppWindow::onDrawItem(DRAWITEMSTRUCT* dis) {
-    if (dis->CtlType != ODT_BUTTON) return;
+// ── Drawing ──────────────────────────────────────────────
 
-    COLORREF bg, fg;
-    bool isMount = (dis->CtlID == IDC_BTN_MOUNT);
-    bool isDanger = (dis->CtlID == IDC_BTN_UNMOUNT_ALL || dis->CtlID == IDC_BTN_EJECT_SEL);
-
-    if (isMount) {
-        bg = (dis->itemState & ODS_SELECTED) ? Theme::ACCENT_DARK : Theme::ACCENT;
-        fg = Theme::BG_DARK;
-    } else if (isDanger) {
-        bg = (dis->itemState & ODS_SELECTED) ? RGB(150,40,30) : Theme::BTN_DANGER;
-        fg = RGB(255, 255, 255);
-    } else {
-        bg = (dis->itemState & ODS_SELECTED) ? Theme::BTN_HOVER : Theme::BTN_BG;
-        fg = Theme::TEXT_PRI;
-    }
-
-    HBRUSH br = CreateSolidBrush(bg);
-    HPEN pen = CreatePen(PS_SOLID, 1, Theme::BORDER);
-    HBRUSH oldBr = (HBRUSH)SelectObject(dis->hDC, br);
-    HPEN oldPen = (HPEN)SelectObject(dis->hDC, pen);
-    RoundRect(dis->hDC, dis->rcItem.left, dis->rcItem.top,
-              dis->rcItem.right, dis->rcItem.bottom, 6, 6);
-    SelectObject(dis->hDC, oldPen);
-    SelectObject(dis->hDC, oldBr);
+static void FillRound(HDC dc, const RECT& rc, COLORREF fill, COLORREF line) {
+    HBRUSH br = CreateSolidBrush(fill);
+    HPEN pen = CreatePen(PS_SOLID, 1, line);
+    HGDIOBJ oldBr = SelectObject(dc, br), oldPen = SelectObject(dc, pen);
+    RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, 8, 8);
+    SelectObject(dc, oldPen);
+    SelectObject(dc, oldBr);
     DeleteObject(pen);
     DeleteObject(br);
+}
 
-    SetBkMode(dis->hDC, TRANSPARENT);
-    SetTextColor(dis->hDC, fg);
-    wchar_t text[128];
-    GetWindowTextW(dis->hwndItem, text, 128);
-    HFONT oldFont = (HFONT)SelectObject(dis->hDC, isMount ? m_fontBold : m_font);
-    DrawTextW(dis->hDC, text, -1, &dis->rcItem, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    SelectObject(dis->hDC, oldFont);
+static void Text(HDC dc, HFONT font, COLORREF color, const std::wstring& s, RECT rc, UINT align = DT_LEFT) {
+    HGDIOBJ old = SelectObject(dc, font);
+    SetTextColor(dc, color);
+    SetBkMode(dc, TRANSPARENT);
+    DrawTextW(dc, s.c_str(), -1, &rc, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    SelectObject(dc, old);
+}
 
-    if (dis->itemState & ODS_FOCUS) {
+void AppWindow::drawButton(DRAWITEMSTRUCT* dis) {
+    const auto& p = Theme::palette();
+    FillRound(dis->hDC, dis->rcItem, (dis->itemState & ODS_SELECTED) ? p.button_down : p.button, p.border);
+    Text(dis->hDC, m_font, (dis->itemState & ODS_DISABLED) ? p.hint : p.text, ControlText(dis->hwndItem), dis->rcItem, DT_CENTER);
+    if ((dis->itemState & ODS_FOCUS) && !(dis->itemState & ODS_NOFOCUSRECT)) {
         RECT fr = dis->rcItem;
         InflateRect(&fr, -3, -3);
         DrawFocusRect(dis->hDC, &fr);
     }
 }
 
-void AppWindow::onSize(int w, int h) {
-    SendMessageW(m_statusBar, WM_SIZE, 0, 0);
-    
-    // Adjust right panel controls width
-    int M = Theme::MARGIN;
-    int rx = Theme::SIDEBAR_W + M;
-    int rw = w - rx - M;
+// The buttons of a row, the main one first. Drawing and clicking both go through here.
+std::vector<AppWindow::RowButton> AppWindow::rowButtons(const Row& r, const RECT& rc) {
+    std::vector<RowButton> buttons;
+    if (r.kind == Row::Disk) {
+        if (r.disk >= 0 && m_disks[r.disk].busType == L"USB") buttons.push_back({{}, CMD_EJECT, tr(S_EJECT)});
+    } else if (r.kind == Row::Volume) {
+        if (r.mountPoint.empty()) buttons.push_back({{}, CMD_CONNECT, tr(S_CONNECT)});
+        else buttons = { {{}, CMD_OPEN, tr(S_OPEN)}, {{}, CMD_DISCONNECT, tr(S_DISCONNECT)} };
+    }
+    int right = rc.right - Theme::MARGIN;
+    const int top = (rc.top + rc.bottom - Theme::BTN_H) / 2;
+    for (auto b = buttons.rbegin(); b != buttons.rend(); ++b) {
+        const int w = Theme::textWidth(m_font, b->text) + 28;
+        b->rc = { right - w, top, right, top + Theme::BTN_H };
+        right -= w + Theme::GAP;
+    }
+    return buttons;
+}
 
-    // Currently most controls are fixed width, but lets at least resize LV and Log
-    if (m_lvMounted) SetWindowPos(m_lvMounted, nullptr, 0, 0, rw, 140, SWP_NOMOVE | SWP_NOZORDER);
+void AppWindow::drawRow(DRAWITEMSTRUCT* dis) {
+    if (dis->itemID >= m_rows.size()) return;
+    const Row& r = m_rows[dis->itemID];
+    const auto& p = Theme::palette();
+    HDC dc = dis->hDC;
+    RECT rc = dis->rcItem;
+    const bool focused = (dis->itemState & ODS_FOCUS) && !(dis->itemState & ODS_NOFOCUSRECT);
 
-    // Log window should take remaining space
-    RECT statusRect; GetWindowRect(m_statusBar, &statusRect);
-    int statusH = statusRect.bottom - statusRect.top;
-    
-    // Find ry for log
-    RECT btnRect; GetWindowRect(m_btnUnmount, &btnRect);
-    POINT pt = {btnRect.left, btnRect.bottom}; ScreenToClient(m_hwnd, &pt);
-    int logTop = pt.y + 36;
-    int logH = h - statusH - logTop - M;
-    if (m_editLog && logH > 20) {
-        SetWindowPos(m_editLog, nullptr, rx, logTop, rw, logH, SWP_NOZORDER);
+    FillRect(dc, &rc, r.kind == Row::Disk ? Theme::toolbarBrush() : Theme::surfaceBrush());
+    HBRUSH line = CreateSolidBrush(p.border);
+    RECT edge = { rc.left, rc.bottom - 1, rc.right, rc.bottom };
+    FillRect(dc, &edge, line);
+    DeleteObject(line);
+
+    int right = rc.right - Theme::MARGIN;
+    for (auto& b : rowButtons(r, rc)) {
+        const bool main = b.cmd == CMD_CONNECT && !m_busy;
+        FillRound(dc, b.rc, main ? p.accent : p.button, main ? p.accent : p.border);
+        Text(dc, m_font, m_busy && b.cmd != CMD_OPEN ? p.hint : main ? p.on_accent : p.text, b.text, b.rc, DT_CENTER);
+        right = min(right, b.rc.left - Theme::MARGIN);
+    }
+
+    if (r.kind == Row::Note) {
+        rc.left += Theme::MARGIN + (r.disk >= 0 ? 20 : 0);
+        Text(dc, m_fontSmall, p.hint, r.title, rc);
+    } else {
+        const bool volume = r.kind == Row::Volume, connected = !r.mountPoint.empty();
+        int x = rc.left + Theme::MARGIN + (volume ? 20 : 0);
+        const bool locked = r.badge.rfind(L"luks", 0) == 0 && !connected;
+        const wchar_t* icon = !volume ? L"\uEDA2" : locked ? L"\uE72E" : L"\uE8B7";  // drive, lock, folder
+        Text(dc, m_fontIcon, connected ? p.success : p.text, icon, { x, rc.top, x + 28, rc.bottom });
+        x += 36;
+        if (!r.badge.empty()) {
+            const int w = Theme::textWidth(m_fontSmall, r.badge.c_str()) + 16, mid = (rc.top + rc.bottom) / 2;
+            const RECT badge = { right - w, mid - 11, right, mid + 11 };
+            FillRound(dc, badge, p.window, p.border);
+            Text(dc, m_fontSmall, p.hint, r.badge, badge, DT_CENTER);
+            right -= w + Theme::MARGIN;
+        }
+        const int mid = r.detail.empty() ? rc.bottom : (rc.top + rc.bottom) / 2 + 1;
+        Text(dc, volume ? m_font : m_fontBold, p.text, r.title, { x, rc.top + (r.detail.empty() ? 0 : 5), right, mid });
+        Text(dc, m_fontSmall, connected ? p.success : p.hint, r.detail, { x, mid, right, rc.bottom - 6 });
+    }
+    if (focused) {
+        InflateRect(&rc, -2, -2);
+        if (r.kind == Row::Note) rc.left = dis->rcItem.left + 2;
+        SetTextColor(dc, p.text);
+        DrawFocusRect(dc, &rc);
     }
 }
 
-// ── Event Handlers ───────────────────────────────────────
+// ── The list ─────────────────────────────────────────────
 
-void AppWindow::onCommand(WORD id, WORD code, HWND ctl) {
-    switch (id) {
-    case IDC_DISK_LISTBOX:
-        if (code == LBN_SELCHANGE) {
-            int sel = (int)SendMessageW(m_diskLB, LB_GETCURSEL, 0, 0);
-            if (sel >= 0) { SendMessageW(m_comboDisk, CB_SETCURSEL, sel, 0); onDiskSelected(sel); }
-        }
-        break;
-    case IDC_COMBO_DISK:
-        if (code == CBN_SELCHANGE) {
-            int sel = (int)SendMessageW(m_comboDisk, CB_GETCURSEL, 0, 0);
-            if (sel >= 0) { SendMessageW(m_diskLB, LB_SETCURSEL, sel, 0); onDiskSelected(sel); }
-        }
-        break;
-    case IDC_BTN_CREATE_DIR: {
-        wchar_t path[260]; GetWindowTextW(m_editMP, path, 260);
-        int dSel = (int)SendMessageW(m_comboDistro, CB_GETCURSEL, 0, 0);
-        if (dSel < 0) break;
-        wchar_t distro[100]; SendMessageW(m_comboDistro, CB_GETLBTEXT, dSel, (LPARAM)distro);
-        
-        if (m_ops.bridge.wslPassword().empty()) {
-            std::wstring sp = PromptPassword(m_hwnd, L"Sudo", L"Creating directory requires sudo privileges.\r\nEnter your WSL user password:");
-            if (!sp.empty()) {
-                m_ops.bridge.setWslPassword(sp);
-                if (m_ops.bridge.AuthorizeSudo(distro)) {
-                    setStatus(L"Sudo session authorized");
-                } else {
-                    setStatus(L"Sudo authorization failed");
+void AppWindow::rebuildRows() {
+    const auto mounted = m_ops.mounted();
+    std::vector<bool> shown(mounted.size());
+    m_rows.clear();
+
+    auto connectedRow = [&](size_t i, const std::wstring& title, int disk, int part) {
+        const auto& v = mounted[i];
+        shown[i] = true;
+        m_rows.push_back({Row::Volume, title, trf(v.readOnly ? S_DETAIL_MOUNTED_RO : S_DETAIL_MOUNTED, v.mountPoint.c_str()),
+                          v.type, disk, part, v.distro, v.mountPoint});
+    };
+    bool systemHidden = false;
+    for (int d = 0; d < (int)m_disks.size(); d++) {
+        const DiskInfo& disk = m_disks[d];
+        if (disk.isSystem || disk.isBoot) { systemHidden = true; continue; }
+        m_rows.push_back({Row::Disk, disk.model, disk.busType + L", " + FormatSize(disk.sizeBytes), L"", d});
+
+        auto addVolume = [&](int part, uint64_t offset, const std::wstring& title, const std::wstring& fs, const std::wstring& letter) {
+            bool connected = false;
+            for (size_t i = 0; i < mounted.size(); i++)
+                if (!shown[i] && mounted[i].diskNumber == disk.number && mounted[i].partOffset == offset) {
+                    connectedRow(i, title, d, part);
+                    connected = true;
                 }
-            } else break;
+            if (connected) return;
+            const std::wstring detail = fs == L"luks" ? tr(S_DETAIL_LUKS)
+                                      : !letter.empty() ? trf(S_DETAIL_LETTER, letter.c_str()) : L"";
+            m_rows.push_back({Row::Volume, title, detail, fs, d, part});
+        };
+        int service = 0;
+        for (int i = 0; i < (int)disk.partitions.size(); i++) {
+            const auto& p = disk.partitions[i];
+            if (p.isService() && !m_expanded.count(disk.number)) { service++; continue; }
+            addVolume(i, p.offset, trf(S_VOLUME_PART, p.number, FormatSize(p.sizeBytes).c_str()), p.fs, p.letter);
         }
-        
-        if (m_ops.createMountPoint(path, distro)) {
-            MessageBoxW(m_hwnd, L"Directory created successfully!", L"Info", MB_ICONINFORMATION);
-        } else {
-            MessageBoxW(m_hwnd, L"Failed to create directory. Check the path and sudo password.",
-                        L"Error", MB_ICONERROR);
+        if (disk.partitions.empty()) addVolume(-1, 0, trf(S_VOLUME_DISK, FormatSize(disk.sizeBytes).c_str()), disk.fs, L"");
+        if (service) {
+            Row note{Row::Note, L"▸  " + trf(S_NOTE_HIDDEN, service), L"", L"", d};
+            note.action = CMD_TOGGLE_HIDDEN;
+            m_rows.push_back(note);
         }
-        break;
     }
-    case IDC_RADIO_AUTO: case IDC_RADIO_LUKS: case IDC_RADIO_LVM:
-    case IDC_RADIO_EXT4: case IDC_RADIO_XFS:  case IDC_RADIO_BTRFS:
-    case IDC_RADIO_NTFS: case IDC_RADIO_VFAT:
-        onTypeChanged();
-        break;
-    case IDC_BTN_BROWSE_KEY: {
-        OPENFILENAMEW ofn{};
-        wchar_t path[MAX_PATH] = {};
-        ofn.lStructSize = sizeof(ofn);
-        ofn.hwndOwner = m_hwnd;
-        ofn.lpstrFilter = L"All files\0*.*\0Key files\0*.key;*.keyfile\0";
-        ofn.lpstrFile = path;
-        ofn.nMaxFile = MAX_PATH;
-        ofn.Flags = OFN_FILEMUSTEXIST;
-        if (GetOpenFileNameW(&ofn))
-            SetWindowTextW(m_editKey, path);
-        break;
+    // Volumes whose disk is not recognised: connected by an earlier run, or unplugged
+    bool header = false;
+    for (size_t i = 0; i < mounted.size(); i++) {
+        if (shown[i]) continue;
+        if (!header) m_rows.push_back({Row::Disk, tr(S_GROUP_OTHER)});
+        header = true;
+        connectedRow(i, mounted[i].distro + L": " + mounted[i].mountPoint, -1, -1);
     }
-    case IDC_BTN_COPY_LOG: {
-        int len = GetWindowTextLengthW(m_editLog);
-        std::wstring text(len + 1, 0);
-        GetWindowTextW(m_editLog, text.data(), len + 1);
-        if (OpenClipboard(m_hwnd)) {
-            EmptyClipboard();
-            HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, (len + 1) * sizeof(wchar_t));
-            if (hg) {
-                memcpy(GlobalLock(hg), text.c_str(), (len + 1) * sizeof(wchar_t));
-                GlobalUnlock(hg);
-                SetClipboardData(CF_UNICODETEXT, hg);
-            }
-            CloseClipboard();
-            setStatus(L"Log copied to clipboard");
-        }
-        break;
+    if (m_rows.empty()) m_rows.push_back({Row::Note, tr(m_scanned || !m_disks.empty() ? S_NOTE_EMPTY : S_STATUS_REFRESHING)});
+    if (systemHidden) m_rows.push_back({Row::Note, tr(S_NOTE_SYSTEM)});
+
+    const LRESULT sel = SendMessageW(m_list, LB_GETCURSEL, 0, 0), top = SendMessageW(m_list, LB_GETTOPINDEX, 0, 0);
+    SendMessageW(m_list, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(m_list, LB_RESETCONTENT, 0, 0);
+    for (auto& r : m_rows) {  // the text is what a screen reader reads out
+        std::wstring s = r.title;
+        for (auto* part : { &r.badge, &r.detail }) if (!part->empty()) s += L", " + *part;
+        SendMessageW(m_list, LB_ADDSTRING, 0, (LPARAM)s.c_str());
     }
-    case IDC_BTN_MOUNT:       doMount(); break;
-    case IDC_BTN_REFRESH:     refreshDisks(); break;
-    case IDC_BTN_UNMOUNT_ALL: unmountAll(); break;
-    case IDC_BTN_COMPACT:     doCompact(); break;
-    case IDC_BTN_UNMOUNT_SEL: {
-        int sel = ListView_GetNextItem(m_lvMounted, -1, LVNI_SELECTED);
-        if (sel >= 0) doUnmount(sel);
-        break;
-    }
-    case IDC_BTN_EJECT_SEL: {
-        int sel = ListView_GetNextItem(m_lvMounted, -1, LVNI_SELECTED);
-        if (sel >= 0) doEject(sel);
-        break;
-    }
-    case IDC_BTN_OPEN_SEL: {
-        int sel = ListView_GetNextItem(m_lvMounted, -1, LVNI_SELECTED);
-        if (sel >= 0) doOpen(sel);
-        break;
-    }
-    }
+    SendMessageW(m_list, LB_SETCURSEL, sel, 0);
+    SendMessageW(m_list, LB_SETTOPINDEX, top, 0);
+    SendMessageW(m_list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(m_list, nullptr, TRUE);
 }
 
-// ── Actions ──────────────────────────────────────────────
-
-void AppWindow::showLUKS(bool show) {
-    int cmd = show ? SW_SHOW : SW_HIDE;
-    ShowWindow(m_lblKey, cmd); ShowWindow(m_editKey, cmd); ShowWindow(m_btnKey, cmd);
-}
-
-void AppWindow::onTypeChanged() {
-    bool isLuks = (SendMessageW(m_radios[1], BM_GETCHECK, 0, 0) == BST_CHECKED);
-    showLUKS(isLuks);
-}
-
-void AppWindow::onDiskSelected(int idx) {
-    if (idx < 0 || idx >= (int)m_disks.size()) return;
-    m_selDisk = idx;
-    auto& disk = m_disks[idx];
-
-    SendMessageW(m_comboPart, CB_RESETCONTENT, 0, 0);
-    SendMessageW(m_comboPart, CB_ADDSTRING, 0, (LPARAM)L"Entire disk (bare)");
-    for (auto& p : disk.partitions) {
-        wchar_t buf[128];
-        swprintf_s(buf, L"Partition %d \u2014 %s [%s]", p.number, p.sizeDisplay().c_str(), p.typeId.c_str());
-        SendMessageW(m_comboPart, CB_ADDSTRING, 0, (LPARAM)buf);
+LRESULT CALLBACK AppWindow::ListProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR ref) {
+    auto* self = (AppWindow*)ref;
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(h, ListProc, 0);
+    if (msg == WM_GETDLGCODE && lp && ((MSG*)lp)->wParam == VK_RETURN) return DLGC_WANTMESSAGE;
+    const LRESULT result = DefSubclassProc(h, msg, wp, lp);
+    if (msg == WM_LBUTTONUP) {
+        const POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        const DWORD hit = (DWORD)SendMessageW(h, LB_ITEMFROMPOINT, 0, MAKELPARAM(pt.x, pt.y));
+        const int idx = LOWORD(hit);
+        if (HIWORD(hit) || idx >= (int)self->m_rows.size()) return result;
+        RECT rc;
+        SendMessageW(h, LB_GETITEMRECT, idx, (LPARAM)&rc);
+        const Row& r = self->m_rows[idx];
+        UINT cmd = PtInRect(&rc, pt) ? r.action : 0;
+        for (auto& b : self->rowButtons(r, rc)) if (PtInRect(&b.rc, pt)) cmd = b.cmd;
+        if (cmd) self->rowAction(idx, cmd);
+    } else if (msg == WM_KEYDOWN) {
+        if (wp == VK_F5) { self->scan(); return result; }
+        const int idx = (int)SendMessageW(h, LB_GETCURSEL, 0, 0);
+        if (idx < 0 || idx >= (int)self->m_rows.size()) return result;
+        const auto buttons = self->rowButtons(self->m_rows[idx], RECT{});
+        UINT cmd = 0;
+        // Enter presses the first button of the row, Delete the last one
+        if (wp == VK_RETURN) cmd = buttons.empty() ? self->m_rows[idx].action : buttons.front().cmd;
+        if (wp == VK_DELETE && !buttons.empty() && buttons.back().cmd != CMD_CONNECT) cmd = buttons.back().cmd;
+        if (cmd) self->rowAction(idx, cmd);
     }
-    SendMessageW(m_comboPart, CB_SETCURSEL, disk.partitions.empty() ? 0 : 1, 0);
-
-    wchar_t mp[64]; swprintf_s(mp, L"/mnt/disk%d", disk.number);
-    SetWindowTextW(m_editMP, mp);
+    return result;
 }
 
-void AppWindow::initEnv() {
-    if (!m_ops.bridge.checkWSLInstalled()) {
-        PostMessageW(m_hwnd, WM_APP_ENV_CHECKED, 0, 0);
+void AppWindow::rowAction(int idx, UINT cmd) {
+    const Row r = m_rows[idx];  // a copy: the list is rebuilt behind it
+    if (cmd == CMD_TOGGLE_HIDDEN) {
+        m_expanded.insert(m_disks[r.disk].number);
+        rebuildRows();
         return;
     }
-
-    m_distros = m_ops.bridge.getDistros();
-    PostMessageW(m_hwnd, WM_APP_DISTROS_LOADED, 0, 0);
-
-    // Pick up volumes left mounted by a previous run
-    std::wstring defDistro;
-    for (auto& [name, isDef] : m_distros) if (isDef) defDistro = name;
-    if (defDistro.empty() && !m_distros.empty()) defDistro = m_distros[0].first;
-    if (!defDistro.empty()) {
-        int n = m_ops.rescanMounts(defDistro);
-        if (n > 0 && !m_terminating) {
-            wchar_t buf[64];
-            swprintf_s(buf, L"Restored %d mount(s) from a previous session", n);
-            PostMessageW(m_hwnd, WM_APP_UNMOUNT_DONE, 0,
-                         (LPARAM)new std::pair<bool, std::wstring>(true, buf));
-        }
+    if (cmd == CMD_OPEN) { m_ops.openInExplorer(r.distro, r.mountPoint); return; }
+    if (m_busy) return;
+    if (cmd == CMD_CONNECT) connectRow(r);
+    if (cmd == CMD_DISCONNECT)
+        runOp(tr(S_STATUS_DISCONNECTING), [this, r](std::wstring& msg) { return m_ops.disconnect(r.distro, r.mountPoint, msg); });
+    if (cmd == CMD_EJECT) {
+        const DiskInfo disk = m_disks[r.disk];
+        runOp(tr(S_STATUS_DISCONNECTING), [this, disk](std::wstring& msg) { return m_ops.eject(disk, msg); });
     }
-
-    m_disks = m_ops.getPhysicalDisks();
-    PostMessageW(m_hwnd, WM_APP_DISKS_LOADED, 0, 0);
 }
 
-void AppWindow::refreshDisks() {
-    setStatus(L"Refreshing disks...");
-    m_pendingThreads++;
+// ── Commands ─────────────────────────────────────────────
+
+void AppWindow::onCommand(WORD id, WORD code) {
+    switch (id) {
+    case IDOK:  // Enter; an owner-drawn button does not take it by itself
+        if ((GetWindowLongW(GetFocus(), GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW && GetFocus() != m_list)
+            SendMessageW(GetFocus(), BM_CLICK, 0, 0);
+        break;
+    case IDC_BTN_REFRESH:  scan(); break;
+    case IDC_BTN_COMPACT:  compact(); break;
+    case IDC_BTN_SETTINGS: showSettings(); break;
+    case IDC_BTN_ADVANCED: m_advanced = !m_advanced; layout(); break;
+    case IDC_BTN_LOG:      m_logOpen = !m_logOpen; layout(); break;
+    case IDC_BTN_COPY_LOG: copyLog(); break;
+    case IDC_CHECK_OPEN:   Prefs::write(L"OpenAfter", checked(m_chkOpen) ? L"1" : L"0"); break;
+    case IDC_COMBO_DISTRO:
+        if (code == CBN_SELCHANGE) Prefs::write(L"Distro", ControlText(m_comboDistro));
+        break;
+    }
+}
+
+// The one picked last time, else the default one
+void AppWindow::fillDistros() {
+    const std::wstring saved = Prefs::read(L"Distro", L"");
+    int sel = 0;
+    bool haveSaved = false;
+    SendMessageW(m_comboDistro, CB_RESETCONTENT, 0, 0);
+    for (int i = 0; i < (int)m_distros.size(); i++) {
+        SendMessageW(m_comboDistro, CB_ADDSTRING, 0, (LPARAM)m_distros[i].first.c_str());
+        if (m_distros[i].first == saved) { sel = i; haveSaved = true; }
+        else if (m_distros[i].second && !haveSaved) sel = i;
+    }
+    SendMessageW(m_comboDistro, CB_SETCURSEL, sel, 0);
+}
+
+void AppWindow::scan() {
+    if (m_scanning || m_busy) { m_scanAgain = true; return; }
+    m_scanAgain = false;
+    m_scanning = true;
+    m_threads++;
     std::thread([this]() {
-        m_disks = m_ops.getPhysicalDisks();
-        if (!m_terminating) PostMessageW(m_hwnd, WM_APP_DISKS_LOADED, 0, 0);
-        m_pendingThreads--;
+        // Disks first: they are what the user is waiting for
+        const auto disks = m_ops.getPhysicalDisks();
+        PostMessageW(m_hwnd, WM_APP_DISKS_LOADED, 0, (LPARAM)new std::vector<DiskInfo>(disks));
+        auto* distros = new std::vector<std::pair<std::wstring, bool>>(m_ops.bridge.getDistros());
+        const bool any = !distros->empty();
+        PostMessageW(m_hwnd, WM_APP_DISTROS_LOADED, 0, (LPARAM)distros);
+        PostMessageW(m_hwnd, WM_APP_SCAN_DONE, any ? m_ops.syncMounts(disks) : 0, 0);
+        m_threads--;
     }).detach();
 }
 
-void AppWindow::busy(bool on) {
-    if (on) {
-        m_progressMarquee = true;
-        SetWindowLongPtrW(m_progress, GWL_STYLE,
-            GetWindowLongPtrW(m_progress, GWL_STYLE) | PBS_MARQUEE);
-        SendMessageW(m_progress, PBM_SETMARQUEE, TRUE, 0);
-        ShowWindow(m_progress, SW_SHOW);
-    } else {
-        m_progressMarquee = false;
-        SendMessageW(m_progress, PBM_SETMARQUEE, FALSE, 0);
-        ShowWindow(m_progress, SW_HIDE);
-        SendMessageW(m_progress, PBM_SETPOS, 0, 0);
-    }
+// Windows sees nothing inside a disk that is attached to WSL: keep what was known before
+void AppWindow::onDisksLoaded(std::vector<DiskInfo> disks) {
+    for (auto& d : disks)
+        for (auto& old : m_disks) {
+            if (old.number != d.number || old.sizeBytes != d.sizeBytes || old.model != d.model) continue;
+            if (d.partitions.empty() && d.fs.empty()) { d.partitions = old.partitions; d.fs = old.fs; }
+            for (auto& p : d.partitions)
+                for (auto& o : old.partitions)
+                    if (p.offset == o.offset && p.fs.empty()) p.fs = o.fs;
+        }
+    m_disks = std::move(disks);
+    rebuildRows();
 }
+
+void AppWindow::setBusy(bool on) {
+    m_busy = on;
+    // Compaction stops WSL: not before it is known what an earlier run left connected
+    EnableWindow(m_btnCompact, !on && m_scanned);
+    const LONG_PTR style = GetWindowLongPtrW(m_progress, GWL_STYLE);
+    SetWindowLongPtrW(m_progress, GWL_STYLE, on ? style | PBS_MARQUEE : style & ~PBS_MARQUEE);
+    SendMessageW(m_progress, PBM_SETMARQUEE, on, 0);
+    SendMessageW(m_progress, PBM_SETPOS, 0, 0);
+    layout();
+}
+
+void AppWindow::runOp(const std::wstring& status, std::function<bool(std::wstring&)> op) {
+    setBusy(true);
+    setStatus(status);
+    m_threads++;
+    std::thread([this, op]() {
+        auto* msg = new std::wstring;
+        const bool ok = op(*msg);
+        PostMessageW(m_hwnd, WM_APP_OP_DONE, ok, (LPARAM)msg);
+        m_threads--;
+    }).detach();
+}
+
+void AppWindow::connectRow(const Row& r) {
+    const DiskInfo disk = m_disks[r.disk];
+    const PartitionInfo part = r.part >= 0 ? disk.partitions[r.part] : PartitionInfo{};
+    MountOptions o;
+    o.distro = ControlText(m_comboDistro);
+    if (o.distro.empty()) {
+        MessageBoxW(m_hwnd, tr(S_WSL_MISSING_BODY), tr(S_T_WSL_MISSING), MB_ICONERROR);
+        return;
+    }
+    o.readOnly = checked(m_chkRO);
+    const LRESULT type = SendMessageW(m_comboType, CB_GETCURSEL, 0, 0);
+    o.type = type > 0 ? kTypes[type] : L"";
+
+    o.mountPoint = ControlText(m_editMP);
+    while (o.mountPoint.size() > 1 && o.mountPoint.back() == L'/') o.mountPoint.pop_back();
+    if (o.mountPoint.empty()) {
+        o.mountPoint = L"/mnt/disk" + std::to_wstring(disk.number);
+        if (part.number) o.mountPoint += L"p" + std::to_wstring(part.number);
+    } else if (o.mountPoint.size() < 2 || o.mountPoint[0] != L'/' || o.mountPoint.find(L"..") != std::wstring::npos ||
+               o.mountPoint.find_first_of(L" \t\r\n\\\"'#") != std::wstring::npos) {
+        MessageBoxW(m_hwnd, tr(S_BAD_MOUNT_POINT), tr(S_T_ERROR), MB_ICONERROR);
+        return;
+    }
+    SetWindowTextW(m_editMP, L"");  // it was meant for this volume only
+    SendMessageW(m_comboType, CB_SETCURSEL, 0, 0);
+
+    const bool open = checked(m_chkOpen);
+    runOp(tr(S_STATUS_CONNECTING), [=](std::wstring& msg) {
+        const bool ok = m_ops.connect(disk, part, o, msg);
+        if (ok && open)
+            PostMessageW(m_hwnd, WM_APP_OPEN_VOLUME, 0, (LPARAM)new std::pair<std::wstring, std::wstring>(o.distro, o.mountPoint));
+        return ok;
+    });
+}
+
+void AppWindow::onClose() {
+    if (m_busy) {
+        if (!m_closeWhenIdle && MessageBoxW(m_hwnd, tr(S_CLOSE_OP_RUNNING), tr(S_T_OP_RUNNING), MB_YESNO | MB_ICONQUESTION) == IDYES) {
+            if (m_busy) { m_closeWhenIdle = true; return; }
+        } else return;
+    }
+    m_closeWhenIdle = false;
+    if (!m_ops.mounted().empty()) {
+        const int answer = MessageBoxW(m_hwnd, tr(S_CLOSE_HAS_MOUNTS), tr(S_CLOSE), MB_YESNOCANCEL | MB_ICONQUESTION);
+        if (answer == IDCANCEL) return;
+        if (answer == IDYES) {
+            m_closeWhenIdle = true;
+            runOp(tr(S_STATUS_DISCONNECTING), [this](std::wstring& msg) { return m_ops.disconnectAll(msg); });
+            return;
+        }
+    }
+    // A scan may still be running and it uses this window: let it finish out of sight
+    ShowWindow(m_hwnd, SW_HIDE);
+    while (m_threads > 0) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        Sleep(20);
+    }
+    DestroyWindow(m_hwnd); // stop painting before the fonts go away
+    for (HFONT f : { m_font, m_fontBold, m_fontSmall, m_fontIcon }) DeleteObject(f);
+}
+
+// ── Status and log ───────────────────────────────────────
 
 void AppWindow::setStatus(const std::wstring& text) {
-    SendMessageW(m_statusBar, SB_SETTEXTW, 0, (LPARAM)text.c_str());
-    appendLog(L"STATUS: " + text + L"\r\n");
+    std::wstring line = text;
+    for (auto& c : line) if (c == L'\n' || c == L'\r') c = L' ';
+    SetWindowTextW(m_status, line.c_str());
+    appendLog(L"STATUS: " + line + L"\r\n");
 }
 
-void AppWindow::appendLog(const std::wstring& cmd) {
-    if (!m_editLog) return;
-    int len = GetWindowTextLengthW(m_editLog);
+void AppWindow::appendLog(const std::wstring& text) {
+    // An edit control wants \r\n, the scripts and their output come with \n
+    std::wstring s;
+    for (size_t i = 0; i < text.size(); i++) {
+        if (text[i] == L'\n' && (i == 0 || text[i - 1] != L'\r')) s += L'\r';
+        s += text[i];
+    }
+    const int len = GetWindowTextLengthW(m_editLog);
     SendMessageW(m_editLog, EM_SETSEL, (WPARAM)len, (LPARAM)len);
-    SendMessageW(m_editLog, EM_REPLACESEL, 0, (LPARAM)cmd.c_str());
+    SendMessageW(m_editLog, EM_REPLACESEL, 0, (LPARAM)s.c_str());
     SendMessageW(m_editLog, WM_VSCROLL, SB_BOTTOM, 0);
 }
 
-void AppWindow::doMount() {
-    if (m_selDisk < 0 || m_selDisk >= (int)m_disks.size()) {
-        MessageBoxW(m_hwnd, L"Select a disk", L"Warning", MB_ICONWARNING); return;
+void AppWindow::copyLog() {
+    const std::wstring text = ControlText(m_editLog);
+    if (!OpenClipboard(m_hwnd)) return;
+    EmptyClipboard();
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (void* dst = hg ? GlobalLock(hg) : nullptr) {
+        memcpy(dst, text.c_str(), bytes);
+        GlobalUnlock(hg);
+        SetClipboardData(CF_UNICODETEXT, hg);
+    } else if (hg) {
+        GlobalFree(hg);
     }
-
-    auto& disk = m_disks[m_selDisk];
-    if (disk.isSystem || disk.isBoot) {
-        MessageBoxW(m_hwnd,
-            L"This is a system/boot disk. Attaching it to WSL would take it away\n"
-            L"from Windows and can crash the system. Mounting is blocked.",
-            L"Blocked", MB_ICONERROR);
-        return;
-    }
-    int partSel = (int)SendMessageW(m_comboPart, CB_GETCURSEL, 0, 0);
-    int partNum = (partSel <= 0) ? 0 : disk.partitions[partSel - 1].number;
-
-    std::wstring volType = L"auto";
-    const wchar_t* typeNames[] = {L"auto", L"luks", L"lvm", L"ext4", L"xfs", L"btrfs", L"ntfs3", L"vfat"};
-    for (int i = 0; i < 8; i++) {
-        if (SendMessageW(m_radios[i], BM_GETCHECK, 0, 0) == BST_CHECKED) { volType = typeNames[i]; break; }
-    }
-
-    wchar_t mpBuf[260]; GetWindowTextW(m_editMP, mpBuf, 260);
-    std::wstring mountPoint = mpBuf;
-    while (!mountPoint.empty() && mountPoint.back() == L' ') mountPoint.pop_back();
-    while (!mountPoint.empty() && mountPoint.front() == L' ') mountPoint.erase(mountPoint.begin());
-    if (mountPoint.size() < 2 || mountPoint[0] != L'/' ||
-        mountPoint.find(L"..") != std::wstring::npos) {
-        MessageBoxW(m_hwnd, L"Enter a valid mount point (absolute path like /mnt/data, no \"..\")",
-                     L"Error", MB_ICONERROR); return;
-    }
-    {
-        std::lock_guard<std::mutex> lk(m_ops.mtx());
-        for (auto& v : m_ops.mounted()) {
-            if (v.mountPoint == mountPoint) {
-                MessageBoxW(m_hwnd, (L"Mount point " + mountPoint + L" is already in use by " +
-                            v.device).c_str(), L"Error", MB_ICONERROR);
-                return;
-            }
-        }
-    }
-
-    wchar_t distroBuf[128]; int dSel = (int)SendMessageW(m_comboDistro, CB_GETCURSEL, 0, 0);
-    if (dSel < 0) { MessageBoxW(m_hwnd, L"Select a WSL distribution", L"Error", MB_ICONERROR); return; }
-    SendMessageW(m_comboDistro, CB_GETLBTEXT, dSel, (LPARAM)distroBuf);
-    std::wstring distro = distroBuf;
-
-    bool createShortcut = (SendMessageW(m_chkShortcut, BM_GETCHECK, 0, 0) == BST_CHECKED);
-    bool readOnly = (SendMessageW(m_chkRO, BM_GETCHECK, 0, 0) == BST_CHECKED);
-
-    // LUKS password/key — collect on UI thread for both explicit LUKS and auto-detect
-    std::string password;
-    std::wstring keyfile;
-    if (volType == L"luks" || volType == L"auto") {
-        wchar_t keyBuf[260]; GetWindowTextW(m_editKey, keyBuf, 260);
-        keyfile = keyBuf;
-        if (keyfile.empty()) {
-            std::wstring pw = PromptPassword(m_hwnd, L"\U0001F512 LUKS Password",
-                volType == L"luks" ? L"Enter password to unlock LUKS container:"
-                                   : L"Enter LUKS password (if needed by auto-detection; empty to skip):");
-            if (!pw.empty()) password = WSLBridge::WideToUTF8(pw);
-            if (volType == L"luks" && password.empty()) return;
-        }
-    }
-
-    // Sudo password — collect on UI thread; cancelling aborts the mount
-    if (m_ops.bridge.wslPassword().empty()) {
-        std::wstring sp = PromptPassword(m_hwnd, L"Sudo",
-            L"WSL commands require sudo privileges.\r\nEnter your WSL user password:");
-        if (sp.empty()) { setStatus(L"Mount cancelled"); return; }
-        m_ops.bridge.setWslPassword(sp);
-    }
-
-    EnableWindow(m_btnMount, FALSE);
-    SetWindowTextW(m_btnMount, L"\u23F3  Mounting...");
-    setStatus(L"Mounting...");
-    busy(true);
-
-    int diskNum = disk.number;
-    m_pendingThreads++;
-    std::thread([=]() {
-        std::wstring msg;
-        bool ok = false;
-        std::string currentPwd = password;
-
-        // Step 1: Attach disk
-        bool bare = (volType == L"luks" || volType == L"lvm");
-        if (bare || partNum == 0) {
-            if (!m_ops.attachDisk(diskNum, bare, msg)) {
-                m_pendingThreads--;
-                PostMessageW(m_hwnd, WM_APP_MOUNT_DONE, 0, (LPARAM)new std::pair<bool, std::wstring>(false, msg));
-                return;
-            }
-            // Poll for device to appear instead of blind Sleep
-            for (int i = 0; i < 15; i++) {
-                Sleep(200);
-                auto probe = m_ops.bridge.runWSL(L"lsblk -n -o NAME 2>/dev/null | grep -q sd && echo OK", distro);
-                if (probe.success() && probe.output.find(L"OK") != std::wstring::npos) break;
-            }
-        } else if (!bare && partNum > 0) {
-            std::wstring fs = (volType != L"auto" && volType != L"luks" && volType != L"lvm") ? volType : L"";
-            if (!m_ops.attachPartition(diskNum, partNum, fs, msg)) {
-                m_pendingThreads--;
-                PostMessageW(m_hwnd, WM_APP_MOUNT_DONE, 0, (LPARAM)new std::pair<bool, std::wstring>(false, msg));
-                return;
-            }
-            uint64_t partSize = (partSel > 0 && partSel - 1 < (int)disk.partitions.size())
-                ? disk.partitions[partSel - 1].sizeBytes : disk.sizeBytes;
-            auto dev = m_ops.findWSLDevice(diskNum, partNum, disk.sizeBytes, partSize, distro);
-            if (dev.empty()) {
-                std::wstring dummy;
-                m_ops.detachDisk(diskNum, dummy);
-                m_pendingThreads--;
-                PostMessageW(m_hwnd, WM_APP_MOUNT_DONE, 0, (LPARAM)new std::pair<bool, std::wstring>(false,
-                    L"Could not find the attached device inside WSL (no size match in lsblk)."));
-                return;
-            }
-            ok = m_ops.mountPlain(dev, mountPoint, fs, distro, readOnly, diskNum, partNum, msg);
-            if (!ok && msg == L"SUDO_PASSWORD_REQUIRED")
-                msg = L"Sudo authorization required. Enter password and try again.";
-            PostMessageW(m_hwnd, WM_APP_MOUNT_DONE, 0, (LPARAM)new std::pair<bool, std::wstring>(ok, msg));
-            m_pendingThreads--;
-            return;
-        }
-
-        // Step 2: Find device in WSL
-        uint64_t expectedSize = disk.sizeBytes;
-        if (partNum > 0 && partSel > 0 && partSel - 1 < (int)disk.partitions.size()) {
-            expectedSize = disk.partitions[partSel - 1].sizeBytes;
-        }
-        auto device = m_ops.findWSLDevice(diskNum, partNum, disk.sizeBytes, expectedSize, distro);
-        if (device.empty()) {
-            msg = L"Could not find the attached device inside WSL (no size match in lsblk).";
-        } else {
-            // Step 3: Auto-detect
-            std::wstring actualType = volType;
-            if (actualType == L"auto") {
-                actualType = m_ops.detectVolumeType(device, distro);
-            }
-
-            // Step 4: Mount (single attempt — all passwords collected on UI thread)
-            if (actualType == L"luks") {
-                if (currentPwd.empty() && keyfile.empty()) {
-                    msg = L"Auto-detection found LUKS but no password provided. Select LUKS type explicitly and enter password.";
-                } else {
-                    ok = m_ops.mountLUKS(device, mountPoint, currentPwd, keyfile, L"", distro, readOnly, diskNum, partNum, msg);
-                }
-            } else if (actualType == L"lvm") {
-                ok = m_ops.mountLVM(device, mountPoint, distro, readOnly, diskNum, partNum, msg);
-            } else {
-                std::wstring fs = (actualType != L"auto") ? actualType : L"";
-                ok = m_ops.mountPlain(device, mountPoint, fs, distro, readOnly, diskNum, partNum, msg);
-            }
-        }
-
-        if (!ok && msg == L"SUDO_PASSWORD_REQUIRED") {
-            msg = L"Sudo authorization required. Enter password and try again.";
-        }
-
-        if (ok && createShortcut) {
-            std::wstring sm;
-            m_ops.createShortcut(distro, mountPoint, L"", sm);
-        }
-
-        if (!ok) {
-            std::wstring dummy;
-            m_ops.detachDisk(diskNum, dummy);
-        }
-        PostMessageW(m_hwnd, WM_APP_MOUNT_DONE, 0, (LPARAM)new std::pair<bool, std::wstring>(ok, msg));
-        m_pendingThreads--;
-    }).detach();
+    CloseClipboard();
 }
 
-void AppWindow::doUnmount(int idx) {
-    // Snapshot the mount point at click time — the list may change before the thread runs
-    std::wstring mp;
-    {
-        std::lock_guard<std::mutex> lk(m_ops.mtx());
-        if (idx < 0 || idx >= (int)m_ops.mounted().size()) return;
-        mp = m_ops.mounted()[idx].mountPoint;
-    }
-    if (MessageBoxW(m_hwnd, L"Unmount selected volume?", L"Confirm",
-                     MB_YESNO | MB_ICONQUESTION) != IDYES) return;
-    busy(true);
-    m_pendingThreads++;
-    std::thread([=]() {
-        std::wstring msg;
-        m_ops.unmountByMountPoint(mp, msg);
-        if (!m_terminating) PostMessageW(m_hwnd, WM_APP_UNMOUNT_DONE, 0, (LPARAM)new std::pair<bool, std::wstring>(true, msg));
-        m_pendingThreads--;
-    }).detach();
-}
-
-void AppWindow::doEject(int idx) {
-    int diskNum = -1;
-    std::wstring selMp;
-    {
-        std::lock_guard<std::mutex> lk(m_ops.mtx());
-        if (idx < 0 || idx >= (int)m_ops.mounted().size()) return;
-        diskNum = m_ops.mounted()[idx].diskNumber;
-        selMp = m_ops.mounted()[idx].mountPoint;
-    }
-    // Restored mounts have an unknown physical disk (-1): unmount only, no eject
-    bool canEject = (diskNum >= 0);
-    if (MessageBoxW(m_hwnd, canEject ? L"Unmount and safely eject disk?"
-                                     : L"Physical disk unknown for this restored mount.\nUnmount it (no eject)?",
-                     L"Eject", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
-    busy(true);
-    m_pendingThreads++;
-    std::thread([=]() {
-        std::wstring msg;
-        std::vector<std::wstring> toUnmount;
-        if (!canEject) {
-            toUnmount.push_back(selMp);
-        } else {
-            std::lock_guard<std::mutex> lk(m_ops.mtx());
-            for (auto& v : m_ops.mounted()) {
-                if (v.diskNumber == diskNum) toUnmount.push_back(v.mountPoint);
-            }
-        }
-        for (auto& mp : toUnmount) m_ops.unmountByMountPoint(mp, msg);
-        if (canEject) m_ops.safeEject(diskNum, msg);
-        if (!m_terminating) PostMessageW(m_hwnd, WM_APP_UNMOUNT_DONE, 0, (LPARAM)new std::pair<bool, std::wstring>(true, msg));
-        m_pendingThreads--;
-    }).detach();
-}
-
-void AppWindow::doOpen(int idx) {
-    MountedVolume v;
-    {
-        std::lock_guard<std::mutex> lk(m_ops.mtx());
-        if (idx < 0 || idx >= (int)m_ops.mounted().size()) return;
-        v = m_ops.mounted()[idx];
-    }
-    m_ops.openInExplorer(v.distro.empty() ? L"Ubuntu" : v.distro, v.mountPoint);
-}
+// ── Compaction ───────────────────────────────────────────
 
 struct CompactDlgParam {
-    std::vector<WSLImage>* images;
+    std::vector<WSLImage> images;
     int selected = -1;
-    bool zeroFree = false;
 };
 
 INT_PTR CALLBACK AppWindow::CompactDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp) {
@@ -949,9 +822,14 @@ INT_PTR CALLBACK AppWindow::CompactDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARA
     case WM_INITDIALOG: {
         SetWindowLongPtrW(hDlg, DWLP_USER, (LONG_PTR)lp);
         p = (CompactDlgParam*)lp;
+        SetWindowTextW(hDlg, tr(S_COMPACT_VHDX));
+        SetDlgItemTextW(hDlg, IDC_STATIC_COMPACT_INFO, tr(S_COMPACT_PICK));
+        SetDlgItemTextW(hDlg, IDOK, tr(S_COMPACT_OK));
+        SetDlgItemTextW(hDlg, IDCANCEL, tr(S_CANCEL));
+        ThemeDialog(hDlg);
         HWND lb = GetDlgItem(hDlg, IDC_LIST_IMAGES);
-        for (auto& img : *p->images) {
-            std::wstring s = img.name + L" — " + img.sizeDisplay() + L"  (" + img.vhdxPath + L")";
+        for (auto& img : p->images) {
+            std::wstring s = FormatSize(img.sizeBytes) + L" — " + img.name + L"  (" + img.vhdxPath + L")";
             SendMessageW(lb, LB_ADDSTRING, 0, (LPARAM)s.c_str());
         }
         SendMessageW(lb, LB_SETCURSEL, 0, 0);
@@ -960,146 +838,172 @@ INT_PTR CALLBACK AppWindow::CompactDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARA
     case WM_COMMAND: {
         WORD id = LOWORD(wp);
         if (id == IDOK || (id == IDC_LIST_IMAGES && HIWORD(wp) == LBN_DBLCLK)) {
-            int sel = (int)SendMessageW(GetDlgItem(hDlg, IDC_LIST_IMAGES), LB_GETCURSEL, 0, 0);
-            if (sel < 0) return TRUE; // nothing selected
-            p->selected = sel;
-            p->zeroFree = IsDlgButtonChecked(hDlg, IDC_CHECK_ZEROFREE) == BST_CHECKED;
-            EndDialog(hDlg, IDOK);
+            p->selected = (int)SendMessageW(GetDlgItem(hDlg, IDC_LIST_IMAGES), LB_GETCURSEL, 0, 0);
+            if (p->selected >= 0) EndDialog(hDlg, IDOK);
             return TRUE;
         }
         if (id == IDCANCEL) { EndDialog(hDlg, IDCANCEL); return TRUE; }
         break;
     }
+    case WM_CTLCOLORDLG: case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX:
+        return (INT_PTR)Theme::dlgCtlColor((HDC)wp, msg);
     }
     return FALSE;
 }
 
-void AppWindow::doCompact() {
-    {
-        std::lock_guard<std::mutex> lk(m_ops.mtx());
-        if (!m_ops.mounted().empty()) {
-            MessageBoxW(m_hwnd, L"Unmount all volumes first — compaction shuts down WSL entirely.",
-                        L"Compact VHDX", MB_ICONWARNING);
-            return;
-        }
-    }
-
-    // Enumerate all registered WSL images and let the user pick one
-    setStatus(L"Scanning WSL images...");
-    auto images = m_ops.getWSLImages();
-    if (images.empty()) {
-        setStatus(L"No WSL images found");
-        MessageBoxW(m_hwnd, L"No WSL distribution images (ext4.vhdx) found in the registry.",
-                    L"Compact VHDX", MB_ICONWARNING);
+void AppWindow::compact() {
+    if (m_busy || !m_scanned) return;
+    if (!m_ops.mounted().empty()) {
+        MessageBoxW(m_hwnd, tr(S_COMPACT_NEED_UNMOUNT), tr(S_COMPACT_VHDX), MB_ICONWARNING);
         return;
     }
-
-    CompactDlgParam param{ &images };
-    if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_DIALOG_COMPACT),
-                        m_hwnd, CompactDlgProc, (LPARAM)&param) != IDOK || param.selected < 0) {
-        setStatus(L"Compaction cancelled");
+    CompactDlgParam param{ m_ops.getWSLImages() };
+    if (param.images.empty()) {
+        MessageBoxW(m_hwnd, tr(S_COMPACT_NO_IMAGES), tr(S_COMPACT_VHDX), MB_ICONWARNING);
         return;
     }
-    WSLImage img = images[param.selected];
-    bool zeroFree = param.zeroFree;
-
-    // Zero-fill runs as root inside the distro
-    if (zeroFree && m_ops.bridge.wslPassword().empty()) {
-        std::wstring sp = PromptPassword(m_hwnd, L"Sudo",
-            L"Zeroing free space requires sudo.\r\nEnter your WSL user password:");
-        if (!sp.empty()) m_ops.bridge.setWslPassword(sp);
-        else zeroFree = false;
-    }
-
-    EnableWindow(m_btnCompact, FALSE);
-    SetWindowTextW(m_btnCompact, L"⏳ Compacting...");
-    setStatus(L"Compacting '" + img.name + L"' (" + img.sizeDisplay() + L")...");
-
-    busy(true); // marquee until diskpart starts reporting percentages
-
-    HWND hwnd = m_hwnd;
-    m_ops.bridge.setProgressCallback([hwnd](int p) {
-        PostMessageW(hwnd, WM_APP_COMPACT_PROGRESS, (WPARAM)p, 0);
-    });
-
-    m_pendingThreads++;
-    std::thread([=]() {
-        std::wstring msg;
-        bool ok = m_ops.compactDistro(img.name, img.vhdxPath, zeroFree, msg);
+    if (DialogBoxParamW(m_hInst, MAKEINTRESOURCEW(IDD_DIALOG_COMPACT), m_hwnd, CompactDlgProc, (LPARAM)&param) != IDOK)
+        return;
+    const WSLImage img = param.images[param.selected];
+    const HWND hwnd = m_hwnd;
+    runOp(trf(S_STATUS_COMPACTING, img.name.c_str(), FormatSize(img.sizeBytes).c_str()), [this, img, hwnd](std::wstring& msg) {
+        m_ops.bridge.setProgressCallback([hwnd](int p) { PostMessageW(hwnd, WM_APP_PROGRESS, (WPARAM)p, 0); });
+        const bool ok = m_ops.compact(img, msg);
         m_ops.bridge.setProgressCallback(nullptr);
-        if (!m_terminating)
-            PostMessageW(m_hwnd, WM_APP_COMPACT_DONE, 0, (LPARAM)new std::pair<bool, std::wstring>(ok, msg));
-        m_pendingThreads--;
-    }).detach();
+        return ok;
+    });
 }
 
-void AppWindow::unmountAll() {
-    {
-        std::lock_guard<std::mutex> lk(m_ops.mtx());
-        if (m_ops.mounted().empty()) { setStatus(L"No mounted volumes"); return; }
+// Dark title bar plus the dark control themes for a modal dialog and its children.
+static void ThemeDialog(HWND hDlg) {
+    Theme::applyWindow(hDlg);
+    EnumChildWindows(hDlg, [](HWND child, LPARAM) -> BOOL {
+        Theme::applyControl(child, IsInputControl(child));
+        return TRUE;
+    }, 0);
+}
+
+// ── Settings ─────────────────────────────────────────────
+
+// Both pickers apply at once and are saved right away: there is nothing to confirm,
+// and the window behind repaints itself so the choice is visible immediately.
+INT_PTR CALLBACK AppWindow::SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_INITDIALOG: {
+        SetWindowLongPtrW(hDlg, DWLP_USER, (LONG_PTR)lp);  // owner window
+        HWND lang = GetDlgItem(hDlg, IDC_COMBO_LANGUAGE);
+        HWND theme = GetDlgItem(hDlg, IDC_COMBO_THEME);
+        for (int i = 0; languageCodes()[i]; i++) {
+            SendMessageW(lang, CB_ADDSTRING, 0, (LPARAM)languageName((size_t)i));
+            if (language() == languageCodes()[i]) SendMessageW(lang, CB_SETCURSEL, i, 0);
+        }
+        for (int i = 0; Theme::modes()[i]; i++) {
+            SendMessageW(theme, CB_ADDSTRING, 0, (LPARAM)Theme::modeName((size_t)i));
+            if (Theme::mode() == Theme::modes()[i]) SendMessageW(theme, CB_SETCURSEL, i, 0);
+        }
+        SendMessageW(hDlg, WM_APP_RETRANSLATE, 0, 0);
+        return TRUE;
     }
-    if (MessageBoxW(m_hwnd, L"Unmount all volumes?", L"Confirm",
-                     MB_YESNO | MB_ICONQUESTION) != IDYES) return;
-    busy(true);
-    m_pendingThreads++;
-    std::thread([this]() {
-        std::wstring msg;
-        m_ops.unmountAll(msg);
-        m_ops.cleanupShortcuts();
-        if (!m_terminating) PostMessageW(m_hwnd, WM_APP_UNMOUNT_DONE, 0, (LPARAM)new std::pair<bool, std::wstring>(true, msg));
-        m_pendingThreads--;
-    }).detach();
-}
-
-void AppWindow::updateSelButtons() {
-    BOOL has = ListView_GetNextItem(m_lvMounted, -1, LVNI_SELECTED) >= 0;
-    EnableWindow(m_btnUnmount, has);
-    EnableWindow(m_btnEject, has);
-    EnableWindow(m_btnOpen, has);
-}
-
-void AppWindow::updateMountedList() {
-    ListView_DeleteAllItems(m_lvMounted);
-    std::lock_guard<std::mutex> lk(m_ops.mtx());
-    auto& vols = m_ops.mounted();
-    for (int i = 0; i < (int)vols.size(); i++) {
-        auto& v = vols[i];
-        LVITEMW item{};
-        item.mask = LVIF_TEXT;
-        item.iItem = i;
-        item.pszText = (LPWSTR)v.displayDevice().c_str();
-        ListView_InsertItem(m_lvMounted, &item);
-        ListView_SetItemText(m_lvMounted, i, 1, (LPWSTR)v.volumeType.c_str());
-        ListView_SetItemText(m_lvMounted, i, 2, (LPWSTR)v.mountPoint.c_str());
-        ListView_SetItemText(m_lvMounted, i, 3, (LPWSTR)v.distro.c_str());
+    case WM_APP_RETRANSLATE:
+        SetWindowTextW(hDlg, tr(S_SETTINGS_TITLE));
+        SetDlgItemTextW(hDlg, IDC_LBL_LANGUAGE, tr(S_LANGUAGE));
+        SetDlgItemTextW(hDlg, IDC_LBL_THEME, tr(S_THEME));
+        SetDlgItemTextW(hDlg, IDOK, tr(S_CLOSE));
+        ThemeDialog(hDlg);
+        RedrawWindow(hDlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+        return TRUE;
+    case WM_COMMAND: {
+        const WORD id = LOWORD(wp);
+        if ((id == IDC_COMBO_LANGUAGE || id == IDC_COMBO_THEME) && HIWORD(wp) == CBN_SELCHANGE) {
+            const int sel = (int)SendMessageW((HWND)lp, CB_GETCURSEL, 0, 0);
+            if (sel < 0) return TRUE;
+            if (id == IDC_COMBO_LANGUAGE) {
+                setLanguage(languageCodes()[sel]);
+                // The picker itself lists the languages in their own names, so only
+                // the labels around it need redoing.
+                SendMessageW(hDlg, WM_APP_RETRANSLATE, 0, 0);
+                HWND theme = GetDlgItem(hDlg, IDC_COMBO_THEME);
+                const int cur = (int)SendMessageW(theme, CB_GETCURSEL, 0, 0);
+                SendMessageW(theme, CB_RESETCONTENT, 0, 0);
+                for (int i = 0; Theme::modes()[i]; i++)
+                    SendMessageW(theme, CB_ADDSTRING, 0, (LPARAM)Theme::modeName((size_t)i));
+                SendMessageW(theme, CB_SETCURSEL, cur, 0);
+            } else {
+                Theme::setMode(Theme::modes()[sel]);
+                SendMessageW(hDlg, WM_APP_RETRANSLATE, 0, 0);
+            }
+            Prefs::save();
+            PostMessageW((HWND)GetWindowLongPtrW(hDlg, DWLP_USER), WM_APP_PREFS_CHANGED, 0, 0);
+            return TRUE;
+        }
+        if (id == IDOK || id == IDCANCEL) { EndDialog(hDlg, IDOK); return TRUE; }
+        break;
     }
+    case WM_CTLCOLORDLG: case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX:
+        return (INT_PTR)Theme::dlgCtlColor((HDC)wp, msg);
+    }
+    return FALSE;
 }
 
-struct PwdDlgParam { std::wstring title; std::wstring prompt; std::wstring result; };
+void AppWindow::showSettings() {
+    DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_DIALOG_SETTINGS),
+                    m_hwnd, SettingsDlgProc, (LPARAM)m_hwnd);
+}
 
-std::wstring AppWindow::PromptPassword(HWND parent, const std::wstring& title, const std::wstring& text) {
-    PwdDlgParam param = { title, text, L"" };
-    if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_DIALOG_PASSWORD), parent, PasswordDlgProc, (LPARAM)&param) == IDOK) {
-        return param.result;
+// ── LUKS key ─────────────────────────────────────────────
+
+// The bytes of a key file picked by the user; cryptsetup takes at most 8 MB
+static bool ReadKeyFile(HWND owner, std::string& key) {
+    wchar_t path[MAX_PATH] = {};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT;
+    if (!GetOpenFileNameW(&ofn)) return false;
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    LARGE_INTEGER size{};
+    DWORD got = 0;
+    if (h != INVALID_HANDLE_VALUE && GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart <= 8 * 1024 * 1024) {
+        key.resize((size_t)size.QuadPart);
+        if (!ReadFile(h, key.data(), (DWORD)key.size(), &got, nullptr)) got = 0;
     }
-    return L"";
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    if (got == 0 || got != key.size()) {
+        MessageBoxW(owner, tr(S_KEYFILE_FAILED), tr(S_T_ERROR), MB_ICONERROR);
+        return false;
+    }
+    return true;
 }
 
 INT_PTR CALLBACK AppWindow::PasswordDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp) {
-    auto* p = (PwdDlgParam*)GetWindowLongPtrW(hDlg, DWLP_USER);
+    auto* req = (KeyRequest*)GetWindowLongPtrW(hDlg, DWLP_USER);
     switch (msg) {
-    case WM_INITDIALOG: {
+    case WM_INITDIALOG:
         SetWindowLongPtrW(hDlg, DWLP_USER, (LONG_PTR)lp);
-        p = (PwdDlgParam*)lp;
-        SetWindowTextW(hDlg, p->title.c_str());
-        SetDlgItemTextW(hDlg, IDC_STATIC_TEXT, p->prompt.c_str());
+        SetWindowTextW(hDlg, tr(S_T_LUKS));
+        SetDlgItemTextW(hDlg, IDC_STATIC_TEXT, tr(((KeyRequest*)lp)->retry ? S_LUKS_RETRY : S_LUKS_PROMPT));
+        SetDlgItemTextW(hDlg, IDC_BTN_KEYFILE, tr(S_LUKS_KEYFILE));
+        SetDlgItemTextW(hDlg, IDOK, tr(S_BTN_OK));
+        SetDlgItemTextW(hDlg, IDCANCEL, tr(S_CANCEL));
+        SendDlgItemMessageW(hDlg, IDC_EDIT_PWD_INPUT, EM_SETLIMITTEXT, 512, 0);  // the limit of cryptsetup
+        ThemeDialog(hDlg);
         return TRUE;
-    }
     case WM_COMMAND:
+        if (LOWORD(wp) == IDC_BTN_KEYFILE) {
+            if (ReadKeyFile(hDlg, req->key)) EndDialog(hDlg, IDOK);
+            return TRUE;
+        }
         if (LOWORD(wp) == IDOK) {
-            wchar_t buf[256];
-            GetDlgItemTextW(hDlg, IDC_EDIT_PWD_INPUT, buf, 256);
-            p->result = buf;
+            wchar_t buf[513];
+            const UINT n = GetDlgItemTextW(hDlg, IDC_EDIT_PWD_INPUT, buf, 513);
+            if (n == 0) return TRUE;
+            req->key = WSLBridge::WideToUTF8(std::wstring(buf, n));
+            SecureZeroMemory(buf, sizeof(buf));
+            SetDlgItemTextW(hDlg, IDC_EDIT_PWD_INPUT, L"");
             EndDialog(hDlg, IDOK);
             return TRUE;
         }
@@ -1108,55 +1012,9 @@ INT_PTR CALLBACK AppWindow::PasswordDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
             return TRUE;
         }
         break;
+    case WM_CTLCOLORDLG: case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX:
+        return (INT_PTR)Theme::dlgCtlColor((HDC)wp, msg);
     }
     return FALSE;
-}
-
-void AppWindow::onDestroy() {
-    if (m_terminating) return; // re-entrant WM_CLOSE while pumping messages below
-
-    // A background operation (mount/unmount/compact) is running — confirm twice
-    if (m_pendingThreads > 0) {
-        if (MessageBoxW(m_hwnd,
-                L"A background operation is still running (mount, unmount or VHDX compaction).\n\n"
-                L"Closing now will wait for it to finish. Close anyway?",
-                L"Operation in progress", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
-            return;
-        if (MessageBoxW(m_hwnd,
-                L"Are you sure? Interrupting a compaction or mount operation\n"
-                L"may leave WSL or the disk image in an inconsistent state.",
-                L"Confirm close", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
-            return;
-    }
-
-    m_terminating = true;
-    // Wait for background threads to finish
-    while (m_pendingThreads > 0) {
-        MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        Sleep(20);
-    }
-    bool hasMounted = false;
-    {
-        std::lock_guard<std::mutex> lk(m_ops.mtx());
-        hasMounted = !m_ops.mounted().empty();
-    }
-    if (hasMounted) {
-        int r = MessageBoxW(m_hwnd, L"Mounted volumes exist.\n\nYes \u2014 unmount and exit\nNo \u2014 exit without unmounting",
-                             L"Close", MB_YESNOCANCEL | MB_ICONQUESTION);
-        if (r == IDCANCEL) { m_terminating = false; return; }
-        if (r == IDYES) {
-            std::wstring msg;
-            m_ops.unmountAll(msg);
-            m_ops.cleanupShortcuts();
-        }
-    }
-    DeleteObject(m_brBg); DeleteObject(m_brInput);
-    DeleteObject(m_brSidebar);
-    DeleteObject(m_brDark);
-    DeleteObject(m_font); DeleteObject(m_fontBold);
-    DestroyWindow(m_hwnd);
 }

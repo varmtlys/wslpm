@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 #include <functional>
+#include <mutex>
 #include <windows.h>
 
 struct CommandResult {
@@ -13,15 +14,13 @@ struct CommandResult {
 
 // Output encoding of a child process
 enum class OutEnc {
-    UTF8,     // PowerShell (forced), WSL bash
+    UTF8,     // PowerShell (forced), shell scripts inside WSL
     UTF16LE,  // wsl.exe native messages
     OEM       // console tools like diskpart (CP866 on Russian Windows)
 };
 
 class WSLBridge {
 public:
-    WSLBridge() = default;
-    ~WSLBridge() { CloseSession(); }
     // streamLog: post each output line to the log window as it arrives
     // (progress of long-running tools; not supported for UTF16LE)
     CommandResult RunProcess(const std::wstring& commandLine,
@@ -38,19 +37,20 @@ public:
     void setProgressCallback(std::function<void(int)> cb) { m_progressCb = std::move(cb); }
 
     CommandResult runPowerShell(const std::wstring& script, int timeoutMs = 30000);
-    CommandResult runWSL(const std::wstring& command,
-                         const std::wstring& distro = L"",
-                         const std::wstring& user = L"",
-                         int timeoutMs = 30000,
-                         const std::string& stdinData = "");
-    CommandResult runWSLRoot(const std::wstring& command,
-                         const std::wstring& distro = L"",
-                         int timeoutMs = 30000,
-                         const std::string& stdinData = "");
-    CommandResult runWSLMount(const std::vector<std::wstring>& args, int timeoutMs = 30000);
 
-    bool checkWSLInstalled();
+    // Runs a shell script inside the distribution as root: WSL lets the owner of the
+    // distribution in without a password, so sudo is not involved. The secret, if any,
+    // becomes the script's stdin; it reaches neither the log nor a command line.
+    CommandResult runWSL(const std::wstring& script, const std::wstring& distro,
+                         int timeoutMs = 30000, const std::string& secret = "");
+    // The same, but not waited for: it outlives this process
+    void startDetached(const std::wstring& script, const std::wstring& distro);
+    CommandResult runWslExe(const std::wstring& args, int timeoutMs = 30000);
+
+    // Installed distributions with the default one marked. Docker's own is left out.
     std::vector<std::pair<std::wstring, bool>> getDistros();
+    std::vector<std::wstring> getRunningDistros();  // names only, Docker included
+    static bool isDockerDistro(const std::wstring& name);
 
     static std::string  WideToUTF8(const std::wstring& w);
     static std::wstring UTF8ToWide(const std::string& u);
@@ -58,27 +58,12 @@ public:
     // Absolute quoted path to a System32 binary — avoids PATH/CWD hijacking
     static std::wstring SysExe(const std::wstring& relPath);
 
-    void setWslPassword(const std::wstring& p) { m_wslUserPassword = p; m_sudoAuthorized = false; }
-    const std::wstring& wslPassword() const { return m_wslUserPassword; }
-
-    bool AuthorizeSudo(const std::wstring& distro = L"");
-    void CloseSession();
-
 private:
+    // One child process at a time: they inherit handles, and a pipe end leaked into
+    // a neighbour would keep the reader waiting for that neighbour to exit.
+    std::mutex m_runMtx;
+
     HWND m_logHwnd = nullptr;
     std::function<void(int)> m_progressCb;
-    std::wstring m_wslUserPassword;
-    bool m_sudoAuthorized = false;
     void log(const std::wstring& msg);
-
-    struct Session {
-        HANDLE hProcess = nullptr;
-        HANDLE hIn = nullptr;
-        HANDLE hOut = nullptr;
-        std::wstring distro;
-    };
-    Session* m_session = nullptr;
-
-    bool EnsureSession(const std::wstring& distro);
-    CommandResult runInSession(const std::wstring& command, int timeoutMs, const std::string& stdinData = "");
 };

@@ -1,71 +1,68 @@
 #pragma once
 
+#define IDI_APP                  1
+
 // ── Control IDs ──────────────────────────────────────────
 
-// Sidebar
-#define IDC_DISK_LISTBOX         1001
+#define IDC_LIST                 1001
 
-// Mount form — disk/partition
-#define IDC_COMBO_DISK           1002
-#define IDC_COMBO_PARTITION      1003
+// Header
+#define IDC_BTN_REFRESH          1050
+#define IDC_BTN_COMPACT          1052
+#define IDC_PROGRESS             1053
+#define IDC_BTN_SETTINGS         1054
 
-// Volume type radios
-#define IDC_RADIO_AUTO           1010
-#define IDC_RADIO_LUKS           1011
-#define IDC_RADIO_LVM            1012
-#define IDC_RADIO_EXT4           1013
-#define IDC_RADIO_XFS            1014
-#define IDC_RADIO_BTRFS          1015
-#define IDC_RADIO_NTFS           1016
-#define IDC_RADIO_VFAT           1017
+// Connect options
+#define IDC_CHECK_READONLY       1035
+#define IDC_CHECK_OPEN           1034
+#define IDC_BTN_ADVANCED         1036
+#define IDC_COMBO_TYPE           1010
+#define IDC_EDIT_MOUNTPOINT      1030
+#define IDC_COMBO_DISTRO         1033
 
-// Password Dialog
+// Status line and log
+#define IDC_STATUS               1060
+#define IDC_EDIT_LOG             1070
+#define IDC_BTN_COPY_LOG         1071
+#define IDC_BTN_LOG              1072
+
+// Actions of a list row, not control ids
+#define CMD_CONNECT              1101
+#define CMD_OPEN                 1102
+#define CMD_DISCONNECT           1103
+#define CMD_EJECT                1104
+#define CMD_TOGGLE_HIDDEN        1105
+
+// Password dialog
 #define IDD_DIALOG_PASSWORD      2000
 #define IDC_EDIT_PWD_INPUT       2001
 #define IDC_STATIC_TEXT          2002
-
-#define IDC_EDIT_KEYFILE         1024
-#define IDC_BTN_BROWSE_KEY       1025
-
-// Mount options
-#define IDC_EDIT_MOUNTPOINT      1030
-#define IDC_BTN_CREATE_DIR       1037
-#define IDC_COMBO_DISTRO         1033
-#define IDC_CHECK_SHORTCUT       1034
-#define IDC_CHECK_READONLY       1035
-#define IDC_BTN_MOUNT            1036
-
-// Mounted volumes
-#define IDC_MOUNTED_LV           1040
-#define IDC_BTN_UNMOUNT_SEL      1041
-#define IDC_BTN_EJECT_SEL        1042
-#define IDC_BTN_OPEN_SEL         1043
-
-// Log
-#define IDC_EDIT_LOG             1070
-#define IDC_BTN_COPY_LOG         1071
-
-// Toolbar
-#define IDC_BTN_REFRESH          1050
-#define IDC_BTN_UNMOUNT_ALL      1051
-#define IDC_BTN_COMPACT          1052
-#define IDC_PROGRESS             1053
+#define IDC_BTN_KEYFILE          2003
 
 // Compact dialog
 #define IDD_DIALOG_COMPACT       2100
 #define IDC_LIST_IMAGES          2101
-#define IDC_CHECK_ZEROFREE       2102
 #define IDC_STATIC_COMPACT_INFO  2103
 
-// Status
-#define IDC_STATUSBAR            1060
+// Settings dialog
+#define IDD_DIALOG_SETTINGS      2200
+#define IDC_LBL_LANGUAGE         2201
+#define IDC_COMBO_LANGUAGE       2202
+#define IDC_LBL_THEME            2203
+#define IDC_COMBO_THEME          2204
+
+#define IDT_RESCAN               1
 
 // ── Custom window messages ───────────────────────────────
 #define WM_APP_DISKS_LOADED      (WM_APP + 1)
 #define WM_APP_DISTROS_LOADED    (WM_APP + 2)
-#define WM_APP_MOUNT_DONE        (WM_APP + 3)
-#define WM_APP_UNMOUNT_DONE      (WM_APP + 4)
-#define WM_APP_ENV_CHECKED       (WM_APP + 5)
+#define WM_APP_SCAN_DONE         (WM_APP + 3)
+#define WM_APP_OP_DONE           (WM_APP + 4)
+#define WM_APP_OPEN_VOLUME       (WM_APP + 5)
 #define WM_APP_COMMAND_LOG       (WM_APP + 6)
-#define WM_APP_COMPACT_DONE      (WM_APP + 7)
-#define WM_APP_COMPACT_PROGRESS  (WM_APP + 8)
+#define WM_APP_PROGRESS          (WM_APP + 8)
+#define WM_APP_PREFS_CHANGED     (WM_APP + 9)
+#define WM_APP_RETRANSLATE       (WM_APP + 10)
+// Sent, not posted: a worker thread waits for the answer
+#define WM_APP_ASK_KEY           (WM_APP + 11)
+#define WM_APP_CONFIRM           (WM_APP + 12)

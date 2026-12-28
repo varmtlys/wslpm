@@ -2,17 +2,21 @@
 #include "wsl_bridge.h"
 #include <vector>
 #include <string>
+#include <map>
 #include <mutex>
 #include <cstdint>
+#include <functional>
 
 // ── Data structures ──────────────────────────────────────
 
 struct PartitionInfo {
-    int number = 0;
+    int number = 0;             // 0 stands for the entire disk
     uint64_t sizeBytes = 0;
-    std::wstring typeId;
-    std::wstring label;
-    std::wstring sizeDisplay() const;
+    uint64_t offset = 0;
+    std::wstring typeId;        // Get-Partition type: System, Reserved, Recovery, Basic, ...
+    std::wstring letter;        // Windows drive letter, if any
+    std::wstring fs;            // what fsFromBytes() found, empty when unknown
+    bool isService() const;     // nothing in it for the user to open
 };
 
 struct DiskInfo {
@@ -20,91 +24,105 @@ struct DiskInfo {
     std::wstring model;
     uint64_t sizeBytes = 0;
     std::wstring busType;
-    std::wstring partStyle;
+    std::wstring instanceId;    // device instance, for ejecting
     bool isSystem = false;
     bool isBoot = false;
+    std::wstring fs;            // a filesystem or container without a partition table
     std::vector<PartitionInfo> partitions;
-    std::wstring sizeDisplay() const;
-    std::wstring displayName() const;
 };
 
 struct MountedVolume {
-    std::wstring device;
-    std::wstring mountPoint;
-    std::wstring volumeType;   // "ext4", "luks", "lvm", etc.
-    int diskNumber = -1;
-    std::wstring luksName;
-    std::wstring lvmVG;
-    std::wstring lvmLV;
     std::wstring distro;
-    std::wstring displayDevice() const;
+    std::wstring mountPoint;
+    std::wstring type;          // every layer: "luks + lvm + ext4"
+    bool readOnly = false;
+    int diskNumber = -1;        // -1: mounted by an earlier run, the disk is not recognised
+    uint64_t partOffset = 0;    // together with diskNumber: which partition
+    std::vector<std::wstring> closeCmds;  // run after umount, innermost layer first
+};
+
+struct MountOptions {
+    std::wstring distro;
+    std::wstring mountPoint;
+    std::wstring type;          // empty: detect
+    bool readOnly = true;
 };
 
 struct WSLImage {
-    std::wstring name;      // distribution name
-    std::wstring vhdxPath;  // full path to ext4.vhdx
+    std::wstring name;
+    std::wstring vhdxPath;
     uint64_t sizeBytes = 0;
-    std::wstring sizeDisplay() const;
+    std::wstring distro;        // where the image is mounted, and at which path
+    std::wstring trimPath;
 };
+
+// ── Parsing, free of side effects (tests/selftest.cpp) ───
+
+std::wstring FormatSize(uint64_t bytes);
+// Type by the magic numbers in the first 68 KB: "luks", "lvm", "ext4", ... or empty
+std::wstring fsFromBytes(const unsigned char* b, size_t n);
+// The same names from `blkid <dev>` output, util-linux or busybox
+std::wstring fsFromBlkid(const std::wstring& out);
+// "\\?\usbstor#disk&ven_x#123#{guid}" -> "usbstor\disk&ven_x\123"
+std::wstring instanceIdFromPath(const std::wstring& path);
+// "my--vg-root" -> "my-vg": device mapper doubles the dashes inside names
+std::wstring vgFromMapperName(const std::wstring& name);
+// Which device appeared after attaching. Empty when it cannot be told for sure.
+std::wstring pickDevice(const std::map<std::wstring, uint64_t>& before,
+                        const std::map<std::wstring, uint64_t>& after, uint64_t size, bool justAttached);
+// One line of the script in syncMounts(): fills v and the disk it sits on
+bool parseMountLine(const std::wstring& line, MountedVolume& v, std::wstring& base, uint64_t& baseSize);
 
 // ── Operations ───────────────────────────────────────────
 
+// connect, disconnect, eject, syncMounts and compact are slow and meant for worker
+// threads; they take turns. mounted() may be called from anywhere.
 class Operations {
 public:
-    Operations() = default;
     WSLBridge bridge;
 
-    // Disk management
+    // Questions asked in the middle of an operation, on the worker thread.
+    // askKey fills in the exact key bytes; retry is set after a wrong one.
+    std::function<bool(bool retry, std::string& key)> askKey;
+    std::function<bool(const std::wstring& text, bool risky)> confirm;
+
     std::vector<DiskInfo> getPhysicalDisks();
-    bool attachDisk(int diskNum, bool bare, std::wstring& msg);
-    bool attachPartition(int diskNum, int partNum, const std::wstring& fsType, std::wstring& msg);
-    bool detachDisk(int diskNum, std::wstring& msg);
-    bool safeEject(int diskNum, std::wstring& msg);
 
-    bool createMountPoint(const std::wstring& path, const std::wstring& distro);
+    // All of them return false with an empty msg when the user cancelled.
+    bool connect(const DiskInfo& disk, const PartitionInfo& part, const MountOptions& o, std::wstring& msg);
+    bool disconnect(const std::wstring& distro, const std::wstring& mountPoint, std::wstring& msg);
+    bool disconnectAll(std::wstring& msg);
+    bool eject(const DiskInfo& disk, std::wstring& msg);
 
-    // Volume type detection
-    std::wstring detectVolumeType(const std::wstring& device, const std::wstring& distro);
-    std::wstring findWSLDevice(int diskNum, int partNum, uint64_t diskSize, uint64_t expectedSize, const std::wstring& distro);
+    // Brings the list in line with what is really mounted; returns how many were new
+    int syncMounts(const std::vector<DiskInfo>& disks);
 
-    // Mount operations
-    bool mountPlain(const std::wstring& device, const std::wstring& mountPoint,
-                    const std::wstring& fsType, const std::wstring& distro,
-                    bool readOnly, int diskNum, int partNum, std::wstring& msg);
-    bool mountLUKS(const std::wstring& device, const std::wstring& mountPoint,
-                   const std::string& password, const std::wstring& keyfile,
-                   const std::wstring& fsType, const std::wstring& distro,
-                   bool readOnly, int diskNum, int partNum, std::wstring& msg);
-    bool mountLVM(const std::wstring& device, const std::wstring& mountPoint,
-                  const std::wstring& distro, bool readOnly,
-                  int diskNum, int partNum, std::wstring& msg);
-
-    // Pick up volumes still mounted from a previous run; returns how many were added
-    int rescanMounts(const std::wstring& distro);
-
-    // Unmount
-    bool unmountByMountPoint(const std::wstring& mountPoint, std::wstring& msg);
-    bool unmountAll(std::wstring& msg);
-
-    // Distro image compaction (shuts down ALL of WSL)
     std::vector<WSLImage> getWSLImages();
-    bool compactDistro(const std::wstring& distro, const std::wstring& vhdxPath,
-                       bool zeroFree, std::wstring& msg);
+    bool compact(const WSLImage& img, std::wstring& msg);  // shuts down ALL of WSL
 
-    // Explorer integration
-    bool createShortcut(const std::wstring& distro, const std::wstring& mountPoint,
-                        const std::wstring& label, std::wstring& msg);
     void openInExplorer(const std::wstring& distro, const std::wstring& mountPoint);
-    void cleanupShortcuts();
 
-    // Tracked volumes
-    std::vector<MountedVolume>& mounted() { return m_mounted; }
-    std::mutex& mtx() { return m_mtx; }
+    std::vector<MountedVolume> mounted() const;
 
 private:
+    std::mutex m_opMtx;             // one operation at a time
+    mutable std::mutex m_mtx;       // guards m_mounted
     std::vector<MountedVolume> m_mounted;
-    mutable std::mutex m_mtx;
-    bool ensureTools(const std::wstring& distro, const std::vector<std::wstring>& tools, std::wstring& msg);
-    std::wstring getUNCPath(const std::wstring& distro, const std::wstring& mountPoint);
-    std::wstring shortcutDir();
+    std::map<int, std::wstring> m_attached;  // disk number -> name in WSL ("sdf"), under m_opMtx
+
+    std::map<std::wstring, uint64_t> blockDevices(const std::wstring& distro);
+    std::wstring attachDisk(const DiskInfo& disk, const std::wstring& distro, std::wstring& msg);
+    bool releaseDisk(int diskNum, std::wstring& msg);
+    std::wstring partitionDevice(const std::wstring& base, uint64_t offset, const std::wstring& distro);
+    std::wstring detectType(const std::wstring& device, const std::wstring& distro);
+    bool ensureTool(const std::wstring& cmd, const std::wstring& package, const std::wstring& distro, std::wstring& msg);
+
+    // Opens whatever is on the device, layer by layer, and mounts what is at the bottom
+    bool mountDevice(const std::wstring& device, const std::wstring& mountPoint, const std::wstring& type,
+                     MountedVolume v, std::wstring& msg);
+    bool mountLuks(const std::wstring& device, const std::wstring& mountPoint, MountedVolume v, std::wstring& msg);
+    bool mountLvm(const std::wstring& device, const std::wstring& mountPoint, MountedVolume v, std::wstring& msg);
+
+    bool disconnectOne(const std::wstring& distro, const std::wstring& mountPoint, std::wstring& msg);
+    CommandResult runDiskpart(const std::wstring& script);
 };

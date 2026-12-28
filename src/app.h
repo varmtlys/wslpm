@@ -1,9 +1,11 @@
 #pragma once
 #include "operations.h"
 #include "theme.h"
+#include "i18n.h"
 #include "resource.h"
 #include <windows.h>
 #include <atomic>
+#include <set>
 
 class AppWindow {
 public:
@@ -12,67 +14,78 @@ public:
     HWND hwnd() const { return m_hwnd; }
 
 private:
+    // One line of the main list
+    struct Row {
+        enum Kind { Disk, Volume, Note } kind = Note;
+        std::wstring title, detail, badge;
+        int disk = -1;              // index in m_disks
+        int part = -1;              // index in its partitions, -1: the entire disk
+        std::wstring distro, mountPoint;  // set for a connected volume
+        UINT action = 0;            // what a click on a note does
+    };
+    struct RowButton { RECT rc; UINT cmd; const wchar_t* text; };
+
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
+    static LRESULT CALLBACK ListProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+    static INT_PTR CALLBACK PasswordDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp);
+    static INT_PTR CALLBACK CompactDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp);
+    static INT_PTR CALLBACK SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT handleMsg(UINT msg, WPARAM wp, LPARAM lp);
 
     void onCreate();
-    void onSize(int w, int h);
-    void onCommand(WORD id, WORD code, HWND ctl);
+    void onCommand(WORD id, WORD code);
+    void onClose();
     HBRUSH onCtlColor(HDC hdc, HWND ctl, UINT msg);
-    void onDrawItem(DRAWITEMSTRUCT* dis);
-    void onDestroy();
 
-    // Utilities
-    static std::wstring PromptPassword(HWND parent, const std::wstring& title, const std::wstring& text);
-    static INT_PTR CALLBACK PasswordDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp);
-    static INT_PTR CALLBACK CompactDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp);
+    // Layout: created once per language or theme, placed on every resize
+    void createControls();
+    void rebuildControls();
+    void layout();
+    void applyTheme();
 
-    void initEnv();
-    void refreshDisks();
-    void refreshDisksUI();
-    void onDiskSelected(int idx);
-    void onTypeChanged();
-    void doMount();
-    void doUnmount(int idx);
-    void doEject(int idx);
-    void doOpen(int idx);
-    void doCompact();
-    void unmountAll();
-    void updateMountedList();
-    void updateSelButtons();
+    // The list
+    void rebuildRows();
+    void drawButton(DRAWITEMSTRUCT* dis);
+    void drawRow(DRAWITEMSTRUCT* dis);
+    std::vector<RowButton> rowButtons(const Row& r, const RECT& rc);
+    void rowAction(int idx, UINT cmd);
+
+    // Background work
+    void scan();
+    void onDisksLoaded(std::vector<DiskInfo> disks);
+    void runOp(const std::wstring& status, std::function<bool(std::wstring&)> op);
+    void setBusy(bool on);
+    void connectRow(const Row& r);
+    void compact();
+
+    void showSettings();
+    void fillDistros();
     void setStatus(const std::wstring& text);
-    void busy(bool on); // marquee progress bar while a background op runs
-    void showLUKS(bool show);
-    void appendLog(const std::wstring& cmd);
+    void appendLog(const std::wstring& text);
+    void copyLog();
+    bool checked(HWND box) const { return SendMessageW(box, BM_GETCHECK, 0, 0) == BST_CHECKED; }
 
     HWND m_hwnd = nullptr;
     HINSTANCE m_hInst = nullptr;
 
-    // Controls
-    HWND m_editLog = nullptr;
-    HWND m_diskLB = nullptr;
-    HWND m_comboDisk = nullptr, m_comboPart = nullptr;
-    HWND m_radios[8] = {};
-    HWND m_lblKey = nullptr, m_editKey = nullptr, m_btnKey = nullptr;
-    HWND m_editMP = nullptr, m_btnCreateDir = nullptr, m_comboDistro = nullptr;
-    HWND m_chkShortcut = nullptr, m_chkRO = nullptr;
-    HWND m_btnMount = nullptr;
-    HWND m_lvMounted = nullptr;
-    HWND m_btnUnmount = nullptr, m_btnEject = nullptr, m_btnOpen = nullptr;
-    HWND m_btnRefresh = nullptr, m_btnUnmountAll = nullptr, m_btnCompact = nullptr;
-    HWND m_statusBar = nullptr;
-    HWND m_progress = nullptr;
-    bool m_progressMarquee = false;
+    HWND m_lblDisks = nullptr, m_btnRefresh = nullptr, m_btnCompact = nullptr, m_btnSettings = nullptr;
+    HWND m_list = nullptr;
+    HWND m_chkRO = nullptr, m_chkOpen = nullptr, m_btnAdvanced = nullptr;
+    HWND m_lblType = nullptr, m_comboType = nullptr, m_lblMP = nullptr, m_editMP = nullptr;
+    HWND m_lblDistro = nullptr, m_comboDistro = nullptr;
+    HWND m_status = nullptr, m_progress = nullptr, m_btnLog = nullptr, m_btnCopy = nullptr, m_editLog = nullptr;
+    HFONT m_font = nullptr, m_fontBold = nullptr, m_fontSmall = nullptr, m_fontIcon = nullptr;
 
-    // Theme
-    HBRUSH m_brBg = nullptr, m_brInput = nullptr, m_brSidebar = nullptr, m_brDark = nullptr;
-    HFONT m_font = nullptr, m_fontBold = nullptr;
+    bool m_advanced = false, m_logOpen = false;  // folded parts of the window
+    std::set<int> m_expanded;                    // disks whose service partitions are shown
 
-    // State
+    // All of this belongs to the UI thread; workers talk to it through messages
     Operations m_ops;
     std::vector<DiskInfo> m_disks;
     std::vector<std::pair<std::wstring, bool>> m_distros;
-    int m_selDisk = -1;
-    std::atomic<bool> m_terminating{false};
-    std::atomic<int> m_pendingThreads{0};
+    std::vector<Row> m_rows;
+    bool m_busy = false;            // a connect, disconnect, eject or compaction is running
+    bool m_scanning = false, m_scanAgain = false, m_scanned = false;
+    bool m_closeWhenIdle = false;
+    std::atomic<int> m_threads{0};
 };

@@ -6,18 +6,23 @@ A native Win32 utility for mounting Linux volumes (LVM, LUKS, ext4, xfs, btrfs, 
 
 ## Features
 
-- **Native C++ Win32** — fast, minimal resource usage, no runtime dependencies
+- **One window, one list** — every disk with its volumes underneath, each with its own Connect / Open / Disconnect button
+- **Nothing to configure** — the volume type, the device inside WSL and the mount point are worked out automatically; "More options" is there for when you want to choose yourself
+- **Volume types** — LUKS, LVM, ext4, xfs, btrfs, NTFS (`ntfs3`), exFAT, VFAT, and LUKS and LVM nested in each other
+- **Read only by default** — and really read only: the disk is attached bare, `wsl.exe` never mounts it read-write behind your back
+- **LUKS encryption** — password or key file, asked for only when the volume turns out to be encrypted, with another try after a typo
+- **No sudo password** — commands run as root through `wsl -u root`
+- **Missing tools** — offers to install `cryptsetup` or `lvm2` when a volume needs them
+- **Honest disconnect** — unmounts, closes LVM and LUKS and gives the disk back to Windows; a volume in use stays connected and says so
+- **Eject** — disconnects everything on a USB disk and ejects it the way Windows does
+- **Live list** — disks appear and disappear as they are plugged in; volumes left connected by an earlier run are picked up again
+- **WSL image compaction** — gives unused space in a distribution's image, Docker's data image included, back to Windows, with a progress bar
 - **Auto-UAC** — requests administrator privileges on launch via embedded manifest
-- **Physical disk discovery** — lists all connected disks with model, size, bus type, partition layout
-- **Volume types** — auto-detect or manual: LUKS, LVM, ext4, xfs, btrfs, NTFS (`ntfs3`), VFAT
-- **LUKS encryption** — password or keyfile unlock, including LUKS-on-LVM
-- **LVM support** — scans physical volumes, activates volume groups, mounts all logical volumes
-- **Mount point creation** — auto-creates directories in WSL with `sudo mkdir -p`
-- **Explorer shortcuts** — creates `.lnk` files to `\\wsl.localhost\<distro>\...` for quick access
-- **Safe eject** — unmounts all volumes on a disk and takes it offline (USB/iSCSI)
-- **VHDX compaction** — shrinks a distribution's `ext4.vhdx` by reclaiming unused space, with an image picker and a live progress bar
-- **Mount restore** — rescans WSL at startup and re-lists volumes left mounted by a previous run
-- **Command log** — built-in debug log of every WSL/PowerShell command and its output, with a Copy button
+- **Native C++ Win32** — no runtime dependencies
+- **Settings window** — Language and Theme pickers, applied at once and remembered between runs
+- **Themes** — System / Light / Dark in Windows 11 style: dark title bar, dark scrollbars, dark drop-downs and dialogs; System follows the OS light/dark setting live
+- **8 languages** — English, Español, Русский, 中文, 日本語, 한국어, العربية and Auto (follows the Windows UI language); Arabic mirrors the layout
+- **Log** — every WSL/PowerShell command and its output, with a Copy button
 
 ## Build Requirements
 
@@ -36,27 +41,23 @@ Output: `build\wslpm.exe`
 
 ## How to Use
 
-1. **Run as Administrator** — the app requests elevation automatically. Admin rights are required to attach physical disks to WSL2.
+1. **Start the app** and allow the elevation: attaching a physical disk to WSL2 needs administrator rights.
 
-2. **Select a disk** — the sidebar lists all physical disks. System/boot disks are marked with a warning. Click a disk to select it.
+2. **Plug in the disk.** It shows up in the list with its volumes. The system disk is hidden, and service partitions are folded behind a line you can click.
 
-3. **Choose a partition** — select "Entire disk (bare)" for raw access, or pick a specific partition from the dropdown.
+3. **Press Connect** next to the volume. If it is encrypted, enter the password or pick a key file. The volume is mounted at `/mnt/disk<N>p<P>` and opens in Explorer.
 
-4. **Select volume type** — choose from the radio buttons. "Auto" runs `blkid` inside WSL to detect the filesystem automatically.
+4. **Press Disconnect** when done, or **Eject** next to a USB disk to disconnect everything on it and unplug it safely.
 
-5. **LUKS password** — if mounting a LUKS volume, enter the password in the dialog (or browse for a keyfile). The password is sent to `cryptsetup luksOpen` via stdin and is never stored on disk.
+**Read only** is on by default; clear it before connecting if you need to write. **Open in Explorer** is remembered between runs.
 
-6. **Set mount point** — default is `/mnt/disk<N>`. Change it to any path inside the WSL filesystem. The directory is created automatically if needed.
+**More options** lets you force the volume type, choose another mount point (an absolute path without spaces or quotes; both apply to the next volume only) and pick the distribution (remembered).
 
-7. **WSL Distribution** — select which WSL distribution to use. Commands run as `wsl -d <distro> -- bash -c ...`.
+**Keyboard:** arrows move through the list, Enter presses the main button of a row, Delete disconnects or ejects, F5 refreshes, Tab moves between the controls.
 
-8. **Options** — enable "Create Explorer Shortcut" to add a `.lnk` file (opens in `\\wsl.localhost\<distro>\...`). "Read Only" (mounts with `-o ro`) is on by default; uncheck it for write access.
+**Compact WSL image** lists the images of all distributions and of Docker. Compaction shuts down WSL entirely, so disconnect your volumes first; if Docker Desktop is running, the app warns that every container will stop.
 
-9. **Click "Mount Volume"** — the app attaches the disk to WSL2 via `wsl --mount`, detects the device path in `/dev/`, and runs the appropriate mount command.
-
-10. **Manage mounted volumes** — the list shows all active mounts. Use Unmount to detach a single volume, Eject to unmount and offline the disk, or Open (or double-click) to browse in Explorer. These buttons are enabled only when a volume is selected.
-
-11. **Compact VHDX** — click the toolbar button, pick a distribution image from the list, and optionally zero its free space first for a better result. All WSL distributions are shut down (`wsl --shutdown`), then the image is compacted with `diskpart`. Progress is shown on the toolbar progress bar. Unmount all volumes before compacting.
+**Settings** has two pickers, Language and Theme. Both apply the moment they are picked and are remembered.
 
 ## How It Works (Internals)
 
@@ -64,11 +65,14 @@ Output: `build\wslpm.exe`
 
 ```
 main.cpp          — WinMain entry point, Common Controls init
-app.cpp / app.h   — Window creation, UI controls, event handling
+app.cpp / app.h   — The window: the list, the options, dialogs, background scans and operations
 wsl_bridge.cpp/h  — Process spawning (CreateProcess + pipes), WSL/PowerShell communication
-operations.cpp/h  — High-level disk discovery, mount/unmount logic
-theme.h           — Color palette and layout constants
+operations.cpp/h  — Disk discovery, connect / disconnect / eject, compaction
+theme.cpp / .h    — Light/dark palettes, dark mode for controls and title bar, layout constants
+i18n.cpp / .h     — One row of translations per user visible string, language selection
+prefs.h           — The stored choices in HKCU\Software\wslpm: language, theme, distribution, Open in Explorer
 resource.h        — Control IDs and custom window messages
+tests/            — Self-checks; the build command is at the top of each file
 ```
 
 ### Disk Discovery
@@ -79,62 +83,84 @@ resource.h        — Control IDs and custom window messages
 Get-Disk | ForEach-Object { ... Get-Partition ... }
 ```
 
-Output is parsed tab-delimited: disk number, model, size, bus type, partition style, partition list.
+Output is parsed tab-delimited: number, model, size, bus type, device path, system/boot flags and the partitions with their offsets. The first sectors of every partition are then read directly to tell what is on it, so the type shows before anything is connected.
 
 ### WSL Communication
 
-`WSLBridge::RunProcess()` spawns child processes with redirected stdin/stdout/stderr:
+`WSLBridge` starts one child process at a time with redirected stdin/stdout/stderr:
 
-- **PowerShell commands** — base64-encoded script, output decoded as UTF-8 (progress records silenced to keep stderr clean)
-- **`wsl.exe` commands** — output decoded as UTF-16LE (native) or UTF-8 (bash)
-- **`diskpart`** — output decoded with the console OEM codepage; progress lines are streamed to the log and drive the progress bar
-- **Persistent session** — `EnsureSession()` opens a long-lived `wsl -d <distro> -- bash` process for sudo caching; commands are sent via stdin, completion detected by a unique marker. The session is dropped on timeout or a rejected sudo password so stale output can't desync the next command.
+- **Shell scripts** — `wsl.exe -d <distro> -u root -- sh`, the script goes through stdin. WSL lets the owner of a distribution in as root without a password. Only POSIX `sh` is assumed, so Alpine works too.
+- **`wsl.exe` commands** — output decoded as UTF-16LE
+- **PowerShell** — base64-encoded script, output decoded as UTF-8
+- **`diskpart`** — output decoded with the console OEM codepage; its percentages drive the progress bar
 
-All system binaries are launched by absolute `System32` path (`SysExe()`) rather than by bare name, to avoid PATH/CWD hijacking under elevation. User-supplied paths and device names are single-quoted for the shell; the distribution name is quoted for `wsl.exe`.
+All system binaries are launched by absolute `System32` path (`SysExe()`) rather than by bare name, to avoid PATH/CWD hijacking under elevation. Paths and device names are single-quoted for the shell; the distribution name is quoted for `wsl.exe`.
 
-### Mount Flow
+### Connecting
 
-1. **Attach**: `wsl.exe --mount \\.\PHYSICALDRIVE<N> [--bare] [--partition <N>] [--type <fs>]`
-2. **Discover**: `lsblk -b -n -o NAME,SIZE,TYPE -l` — matches device by disk/partition size
-3. **Detect** (if auto): `blkid -o value -s TYPE <device>` → maps to type
-4. **Mount**:
-   - Plain: `mount [-t <fs>] [-o ro] <dev> <path>`
-   - LUKS: `cryptsetup luksOpen <dev> <name>` → `mount /dev/mapper/<name> <path>`
-   - LVM: `pvscan && vgscan && lvscan` → `vgchange -ay <VG>` → `mount` each LV
-5. **Explorer shortcut**: creates `.lnk` via `IShellLink` COM interface pointing to `\\wsl.localhost\<distro>\<path>`
+1. **Attach**: `wsl.exe --mount \\.\PHYSICALDRIVE<N> --bare`
+2. **Find the device**: the disk in `/sys/block` that was not there before, checked by size. If two disks fit equally well, the app refuses instead of guessing.
+3. **Find the partition** by its offset, which is the same for Windows and Linux; the numbering is not.
+4. **Detect the type** with `blkid`, then mount, or open the container and repeat with what is inside:
+   - LUKS: `cryptsetup luksOpen <dev> luks-<uuid>`
+   - LVM: `vgchange -ay <VG>`, then every logical volume except swap
+5. **Keep alive**: a tiny `sh` loop runs in the distribution until the volume is unmounted, because WSL may stop a distribution nothing runs in.
+
+If any step fails, everything opened so far is closed again and the disk goes back to Windows.
 
 Plain NTFS falls back from the `ntfs3` kernel driver to the legacy read-only `ntfs` driver when the kernel lacks `ntfs3`.
 
-### Mount Restore
+### Disconnecting
 
-At startup `Operations::rescanMounts()` parses `mount` inside the default distribution and re-lists any block-device mounts under `/mnt/` that aren't already tracked. LUKS mapper names (`luks_*`) and LVM device paths (`/dev/<vg>/<lv>` and `/dev/mapper/<vg>-<lv>`, with `--` unescaping) are parsed back so those volumes still tear down cleanly.
+`umount`, then `vgchange -an`, `cryptsetup luksClose` and `wsl.exe --unmount`, each only when no other connected volume needs it. A lazy `umount -l` is never used: it reports success while data is still being written. If the volume is busy, Explorer windows showing it are closed and the unmount is tried again; after that the user is told that the volume is still in use. USB disks are ejected with `CM_Request_Device_Eject`.
 
-### VHDX Compaction
+### Volumes from an earlier run
 
-`Operations::compactDistro()` locates a distribution's `ext4.vhdx` from the `HKCU\...\Lxss` registry, optionally zero-fills its free space (`dd if=/dev/zero` then `rm`), runs `wsl --shutdown` to release the file lock, and compacts the image with a `diskpart` script (`select vdisk` → `attach vdisk readonly` → `compact vdisk` → `detach vdisk`). This works without Hyper-V's `Optimize-VHD`, so it runs on Windows Home. The script is written to a unique temp file.
+After every scan `Operations::syncMounts()` reads `/proc/mounts` in the running distributions, except Docker's own, and follows each block device down through `/sys/block/*/slaves`, so LVM and LUKS layers are known and closed properly.
 
-### Sudo Handling
+### Compaction
 
-Sudo authorization is done once per session:
-- Password is collected in a modal dialog on the UI thread
-- `sudo -v -S` is sent to the persistent bash session
-- Subsequent `runWSLRoot()` calls prefix commands with `sudo -n` (non-interactive)
+`fstrim` tells the image which blocks are free, `wsl --shutdown` releases the file, and a `diskpart` script (`attach vdisk readonly` → `compact vdisk` → `detach vdisk`) shrinks it. This works without Hyper-V's `Optimize-VHD`, so it runs on Windows Home. A failed script is followed by another `detach vdisk`, so the image is not left attached to Windows.
 
-### Thread Safety
+### Theming and language
 
-All background work runs on detached `std::thread`s:
-- `m_terminating` atomic flag prevents posting to destroyed windows
-- `m_pendingThreads` counter ensures `onDestroy()` waits for all threads
-- `std::mutex` guards the shared `m_mounted` vector
+`theme.cpp` holds one `Palette` per mode plus cached brushes. `i18n.cpp` holds the string table:
+one row per id, one column per language. Both choices live in `HKCU\Software\wslpm`
+(`Theme` = `system`/`dark`/`light`, `Language` = `auto`/`en`/`es`/`ru`/`zh`/`ja`/`ko`/`ar`) and are
+read in `wWinMain` before the first window exists, because the process app mode has to be set while
+nothing is created yet.
+
+Dark mode needs three undocumented `uxtheme.dll` entry points, the same ones every dark win32 app
+uses: `SetPreferredAppMode` (ordinal 135) for the process, `FlushMenuThemes` (136), and
+`AllowDarkModeForWindow` (133) per window — without the last one the `DarkMode_Explorer`
+and `DarkMode_CFD` subclasses are ignored. On top of that the title bar gets
+`DWMWA_USE_IMMERSIVE_DARK_MODE` and the corners `DWMWA_WINDOW_CORNER_PREFERENCE`. All of it
+degrades to plain light on builds older than Windows 10 1809.
+
+Picking a language or a theme in the settings window saves the choice and posts
+`WM_APP_PREFS_CHANGED` to the main window, which destroys its children and builds them again:
+a new language needs a new layout (labels are measured with `Theme::textWidth`, so translations
+cannot clip) and a new theme needs the controls created under the new app mode. Mount state,
+typed values, list contents and the log survive the rebuild. `WM_SETTINGCHANGE` with
+`ImmersiveColorSet` triggers the same rebuild while the theme is `system`.
+
+The command log stays English on purpose: it contains the commands themselves.
+
+### Threads
+
+Scans and operations run on detached `std::thread`s and report back with window messages:
+- One operation at a time: the buttons are inactive while `m_busy` is set, and scans wait for it
+- Questions from a worker (password, confirmation) are sent with `SendMessage`, so the worker waits for the answer
+- `Operations` guards the list of mounts with a mutex and hands out copies; everything in the window belongs to the UI thread
+- Closing waits for a running operation instead of cutting it off, and for a scan out of sight
 
 ### Password Security
 
-- Passwords are collected via a modal dialog with `ES_PASSWORD` style (masked input)
-- Stored in-memory as `std::wstring` / `std::string`; the sudo password is cleared on a rejected/failed authorization so it is re-prompted
-- Sent to child processes via stdin pipe — never appears in command-line arguments or the command log
+- Passwords are collected via a modal dialog with `ES_PASSWORD` style (masked input), key files are read in the app
+- They reach `cryptsetup` through stdin only, never a command line or the log, and are not stored anywhere
 
 ## Requirements for Target System
 
 - **Windows 11** (or Windows 10 2004+) with WSL2 enabled
 - At least one WSL2 Linux distribution installed (`wsl --list -v`)
-- The following tools in the WSL distribution (auto-detected): `cryptsetup`, `lvm2` (for LUKS/LVM mounts)
+- `cryptsetup` and `lvm2` in the distribution for LUKS and LVM volumes; the app offers to install them

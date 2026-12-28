@@ -1,0 +1,59 @@
+#pragma once
+
+#include <string>
+
+// Every string the user can see. The table lives in i18n.cpp, one row per id.
+// The command log stays English on purpose: it holds the commands themselves.
+enum Str {
+    // window
+    S_DISKS, S_REFRESH, S_COMPACT_VHDX, S_SETTINGS, S_COMMAND_LOG, S_COPY,
+
+    // disk and volume rows
+    S_CONNECT, S_DISCONNECT, S_OPEN, S_EJECT, S_VOLUME_PART, S_VOLUME_DISK, S_DETAIL_LUKS,
+    S_DETAIL_LETTER, S_DETAIL_MOUNTED, S_DETAIL_MOUNTED_RO, S_NOTE_HIDDEN, S_NOTE_SYSTEM,
+    S_NOTE_EMPTY, S_GROUP_OTHER,
+
+    // connect options
+    S_READ_ONLY, S_OPEN_AFTER, S_ADVANCED, S_VOLUME_TYPE, S_TYPE_AUTO, S_MOUNT_POINT, S_MP_AUTO,
+    S_DISTRIBUTION,
+
+    // settings window
+    S_SETTINGS_TITLE, S_LANGUAGE, S_THEME, S_THEME_SYSTEM, S_THEME_DARK, S_THEME_LIGHT, S_CLOSE,
+
+    // status line
+    S_STATUS_READY, S_STATUS_REFRESHING, S_STATUS_CONNECTING, S_STATUS_DISCONNECTING,
+    S_STATUS_COMPACTING, S_STATUS_CANCELLED, S_STATUS_RESTORED_MOUNTS,
+
+    // message box titles
+    S_T_ERROR, S_T_CONFIRM, S_T_WSL_MISSING, S_T_LUKS, S_T_OP_RUNNING,
+
+    // prompts and messages
+    S_WSL_MISSING_BODY, S_SYSTEM_DISK_BLOCKED, S_BAD_MOUNT_POINT, S_MOUNT_POINT_IN_USE,
+    S_LUKS_PROMPT, S_LUKS_RETRY, S_LUKS_KEYFILE, S_KEYFILE_FAILED, S_INSTALL_TOOLS,
+    S_CLOSE_HAS_MOUNTS, S_CLOSE_OP_RUNNING, S_COMPACT_NEED_UNMOUNT, S_COMPACT_DOCKER,
+    S_COMPACT_NO_IMAGES, S_COMPACT_PICK, S_COMPACT_OK, S_BTN_OK, S_CANCEL, S_DEVICE_NOT_FOUND,
+    S_ERR_REGISTER_CLASS, S_ERR_CREATE_WINDOW,
+
+    // operation results
+    S_OP_ACCESS_DENIED, S_OP_DETACH_FAILED, S_OP_EJECTED, S_OP_EJECT_FAILED, S_OP_TOOLS_FAILED,
+    S_OP_MOUNTED_AT, S_OP_NTFS_FALLBACK, S_OP_MOUNT_ERROR, S_OP_EXIT_CODE, S_OP_CRYPTSETUP_ERROR,
+    S_OP_VG_NOT_FOUND, S_OP_LV_NOT_FOUND, S_OP_LV_MOUNTED, S_OP_UMOUNT_BUSY, S_OP_CLOSE_FAILED,
+    S_OP_VOL_UNMOUNTED, S_OP_VHDX_MISSING, S_OP_SHUTDOWN_FAILED, S_OP_TEMP_FAILED,
+    S_OP_DISKPART_FAILED, S_OP_COMPACTED,
+
+    S_COUNT
+};
+
+// Codes: "auto", "en", "es", "ru", "zh", "ja", "ko", "ar". Anything else is English.
+// "auto" follows the Windows UI language.
+void setLanguage(const std::wstring& code);
+const std::wstring& language();
+const wchar_t* tr(Str id);
+bool rtl();  // true for Arabic, the windows mirror themselves
+
+// The eight codes above, for the language picker.
+const wchar_t* const* languageCodes();  // nullptr terminated
+const wchar_t* languageName(size_t index);
+
+// tr(id) with printf style arguments filled in.
+std::wstring trf(Str id, ...);

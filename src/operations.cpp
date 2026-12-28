@@ -1,11 +1,14 @@
 #include "operations.h"
-#include <shlobj.h>
+#include "i18n.h"
+#include <cfgmgr32.h>
+#include <shellapi.h>
 #include <algorithm>
+#include <cstring>
 #include <sstream>
 
 // ── Helpers ──────────────────────────────────────────────
 
-// Quote a string as a single-quoted bash argument ('\'' escaping)
+// Quote a string as a single-quoted shell argument ('\'' escaping)
 static std::wstring q(const std::wstring& s) {
     std::wstring r = L"'";
     for (wchar_t c : s) {
@@ -16,30 +19,37 @@ static std::wstring q(const std::wstring& s) {
     return r;
 }
 
-static void trimWS(std::wstring& s) {
-    while (!s.empty() && (s.back()==L'\r'||s.back()==L'\n'||s.back()==L' '||s.back()==L'\t')) s.pop_back();
-    while (!s.empty() && (s.front()==L' '||s.front()==L'\t')) s.erase(s.begin());
+static std::wstring trimmed(std::wstring s) {
+    const wchar_t* ws = L" \t\r\n";
+    s.erase(s.find_last_not_of(ws) + 1);
+    s.erase(0, s.find_first_not_of(ws));
+    return s;
 }
 
-static std::wstring mountCmd(const std::wstring& fs, bool readOnly,
-                             const std::wstring& device, const std::wstring& mountPoint) {
-    std::wstring cmd = L"mount";
-    if (!fs.empty() && fs != L"auto" && fs != L"lvm" && fs != L"luks") cmd += L" -t " + fs;
-    if (readOnly) cmd += L" -o ro";
-    return cmd + L" " + q(device) + L" " + q(mountPoint);
+static std::vector<std::wstring> split(const std::wstring& s, wchar_t sep) {
+    std::vector<std::wstring> parts;
+    std::wistringstream ss(s);
+    std::wstring part;
+    while (std::getline(ss, part, sep)) parts.push_back(part);
+    return parts;
 }
 
-// Did the command fail because sudo wanted a password?
-static bool sudoRefused(const CommandResult& r) {
-    if (r.success()) return false;
-    auto c = r.output + L" " + r.error;
-    return c.find(L"password is required") != std::wstring::npos ||
-           c.find(L"incorrect password") != std::wstring::npos ||
-           c.find(L"Sorry, try again") != std::wstring::npos ||
-           (c.find(L"sudo:") != std::wstring::npos && c.find(L"password") != std::wstring::npos);
+// What a failed command had to say, short enough for a message box
+static std::wstring failureText(const CommandResult& r) {
+    std::wstring s = trimmed(r.output.empty() ? r.error : r.output);
+    if (s.empty()) return trf(S_OP_EXIT_CODE, r.exitCode);
+    return s.size() > 600 ? L"..." + s.substr(s.size() - 600) : s;
 }
 
-static std::wstring FormatSize(uint64_t bytes) {
+static std::wstring physicalDrive(int diskNum) {
+    return L"\\\\.\\PHYSICALDRIVE" + std::to_wstring(diskNum);
+}
+
+static bool sameSize(uint64_t a, uint64_t b) {
+    return (a > b ? a - b : b - a) < 1024 * 1024;
+}
+
+std::wstring FormatSize(uint64_t bytes) {
     const wchar_t* units[] = {L"B", L"KB", L"MB", L"GB", L"TB"};
     double sz = (double)bytes;
     int i = 0;
@@ -49,53 +59,123 @@ static std::wstring FormatSize(uint64_t bytes) {
     return buf;
 }
 
-std::wstring PartitionInfo::sizeDisplay() const { return FormatSize(sizeBytes); }
-std::wstring DiskInfo::sizeDisplay() const { return FormatSize(sizeBytes); }
-std::wstring DiskInfo::displayName() const {
-    wchar_t buf[256];
-    swprintf_s(buf, L"Disk %d: %s (%s)", number, model.c_str(), sizeDisplay().c_str());
-    return buf;
-}
-std::wstring MountedVolume::displayDevice() const {
-    if (!luksName.empty()) return L"\U0001F512 " + luksName;
-    if (!lvmLV.empty()) return L"\U0001F4E6 " + lvmVG + L"/" + lvmLV;
-    return device;
+bool PartitionInfo::isService() const {
+    return typeId == L"System" || typeId == L"Reserved" || typeId == L"Recovery" || fs == L"swap";
 }
 
-std::wstring Operations::shortcutDir() {
-    wchar_t path[MAX_PATH];
-    SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, 0, path);
-    std::wstring dir = std::wstring(path) + L"\\.wslpm\\shortcuts";
-    CreateDirectoryW((std::wstring(path) + L"\\.wslpm").c_str(), nullptr);
-    CreateDirectoryW(dir.c_str(), nullptr);
-    return dir;
-}
-
-std::wstring Operations::getUNCPath(const std::wstring& distro, const std::wstring& mountPoint) {
+static std::wstring uncPath(const std::wstring& distro, const std::wstring& mountPoint) {
     std::wstring p = mountPoint;
     std::replace(p.begin(), p.end(), L'/', L'\\');
     return L"\\\\wsl.localhost\\" + distro + p;
 }
 
-bool Operations::ensureTools(const std::wstring& distro,
-                              const std::vector<std::wstring>& tools, std::wstring& msg) {
-    std::wstring missing;
-    for (auto& t : tools) {
-        auto r = bridge.runWSL(L"which " + t + L" 2>/dev/null", distro);
-        if (!r.success()) { if (!missing.empty()) missing += L", "; missing += t; }
+// ── Parsing ──────────────────────────────────────────────
+
+constexpr size_t kHeadBytes = 68 * 1024;  // the btrfs superblock is the farthest, at 64 KB
+
+std::wstring fsFromBytes(const unsigned char* b, size_t n) {
+    auto at = [&](size_t off, const char* magic, size_t len) {
+        return off + len <= n && memcmp(b + off, magic, len) == 0;
+    };
+    if (at(0, "LUKS\xba\xbe", 6)) return L"luks";
+    for (size_t sector = 0; sector < 4; sector++)
+        if (at(sector * 512, "LABELONE", 8)) return L"lvm";
+    if (at(0, "XFSB", 4)) return L"xfs";
+    if (at(3, "NTFS    ", 8)) return L"ntfs";
+    if (at(3, "EXFAT   ", 8)) return L"exfat";
+    if (at(0x10040, "_BHRfS_M", 8)) return L"btrfs";
+    if (at(4086, "SWAPSPACE2", 10)) return L"swap";
+    if (at(1080, "\x53\xef", 2)) return L"ext4";
+    if (at(82, "FAT32", 5) || at(54, "FAT1", 4)) return L"vfat";
+    return L"";
+}
+
+std::wstring fsFromBlkid(const std::wstring& out) {
+    const std::wstring key = L" TYPE=\"";  // the space keeps PTTYPE and SEC_TYPE out
+    size_t a = out.find(key);
+    if (a == std::wstring::npos) return L"";
+    a += key.size();
+    const std::wstring t = out.substr(a, out.find(L'"', a) - a);
+    if (t == L"crypto_LUKS") return L"luks";
+    if (t == L"LVM2_member") return L"lvm";
+    return t;
+}
+
+std::wstring instanceIdFromPath(const std::wstring& path) {
+    const size_t end = path.rfind(L"#{");
+    if (path.rfind(L"\\\\?\\", 0) != 0 || end == std::wstring::npos) return L"";
+    std::wstring id = path.substr(4, end - 4);
+    std::replace(id.begin(), id.end(), L'#', L'\\');
+    return id;
+}
+
+std::wstring vgFromMapperName(const std::wstring& name) {
+    std::wstring vg;
+    for (size_t i = 0; i < name.size(); i++) {
+        if (name[i] == L'-') {
+            if (i + 1 >= name.size() || name[i + 1] != L'-') return vg;
+            i++;
+        }
+        vg += name[i];
     }
-    if (!missing.empty()) {
-        msg = L"Not found in WSL: " + missing + L". Install: sudo apt install cryptsetup lvm2";
-        return false;
+    return L"";  // no single dash: not a logical volume
+}
+
+std::wstring pickDevice(const std::map<std::wstring, uint64_t>& before,
+                        const std::map<std::wstring, uint64_t>& after, uint64_t size, bool justAttached) {
+    std::vector<std::wstring> fresh, sized;
+    for (auto& [name, bytes] : after) {
+        if (justAttached && before.count(name)) continue;
+        fresh.push_back(name);
+        if (sameSize(bytes, size)) sized.push_back(name);
+    }
+    if (justAttached && fresh.size() == 1) return fresh[0];
+    // Two disks of one size cannot be told apart: better to refuse than to open the wrong one
+    return sized.size() == 1 ? sized[0] : L"";
+}
+
+bool parseMountLine(const std::wstring& line, MountedVolume& v, std::wstring& base, uint64_t& baseSize) {
+    // mount point|fs|options|disk|disk sectors|first sector|layers, innermost first
+    auto f = split(line, L'|');
+    if (f.size() < 6 || f[0].empty() || f[3].empty()) return false;
+    v.mountPoint = f[0];
+    v.type = f[1];
+    v.readOnly = f[2] == L"ro" || f[2].rfind(L"ro,", 0) == 0;
+    base = f[3];
+    try {
+        baseSize = std::stoull(f[4]) * 512;
+        v.partOffset = std::stoull(f[5]) * 512;
+    } catch (...) { return false; }
+    v.closeCmds.clear();
+    if (f.size() > 6) {
+        for (auto& layer : split(f[6], L' ')) {
+            const size_t colon = layer.find(L':');
+            if (colon == std::wstring::npos) continue;
+            const std::wstring kind = layer.substr(0, colon), name = layer.substr(colon + 1);
+            if (kind == L"CRYPT") {
+                v.closeCmds.push_back(L"cryptsetup luksClose " + q(name));
+                v.type = L"luks + " + v.type;
+            } else if (kind == L"LVM" && !vgFromMapperName(name).empty()) {
+                v.closeCmds.push_back(L"vgchange -an " + q(vgFromMapperName(name)));
+                v.type = L"lvm + " + v.type;
+            }
+        }
     }
     return true;
 }
 
-bool Operations::createMountPoint(const std::wstring& path, const std::wstring& distro) {
-    return bridge.runWSLRoot(L"mkdir -p " + q(path), distro).success();
-}
+// ── Disk discovery ───────────────────────────────────────
 
-// ── Disk Discovery ───────────────────────────────────────
+// Empty when the disk cannot be read, e.g. while it is attached to WSL
+static std::wstring readFs(HANDLE disk, uint64_t offset) {
+    std::vector<unsigned char> buf(kHeadBytes);
+    LARGE_INTEGER pos; pos.QuadPart = (LONGLONG)offset;
+    DWORD got = 0;
+    if (disk == INVALID_HANDLE_VALUE || !SetFilePointerEx(disk, pos, nullptr, FILE_BEGIN) ||
+        !ReadFile(disk, buf.data(), (DWORD)buf.size(), &got, nullptr))
+        return L"";
+    return fsFromBytes(buf.data(), got);
+}
 
 std::vector<DiskInfo> Operations::getPhysicalDisks() {
     std::vector<DiskInfo> disks;
@@ -103,608 +183,537 @@ std::vector<DiskInfo> Operations::getPhysicalDisks() {
         L"Get-Disk | ForEach-Object {"
         L"  $d=$_; $pp=Get-Partition -DiskNumber $d.Number -EA SilentlyContinue;"
         L"  $pi=''; if($pp){$pi=($pp|ForEach-Object{"
-        L"    \"$($_.PartitionNumber)|$($_.Size)|$($_.Type)|$($_.DriveLetter)\""
+        L"    \"$($_.PartitionNumber)|$($_.Size)|$($_.Offset)|$($_.Type)|$($_.DriveLetter)\""
         L"  }) -join ';'};"
         L"  \"$($d.Number)\t$($d.FriendlyName)\t$($d.Size)\t$($d.BusType)\t"
-        L"$($d.PartitionStyle)\t$($d.IsSystem)\t$($d.IsBoot)\t$pi\""
+        L"$($d.Path)\t$($d.IsSystem)\t$($d.IsBoot)\t$pi\""
         L"}", 15000);
-
     if (!r.success()) return disks;
-    std::wistringstream ss(r.output);
-    std::wstring line;
-    while (std::getline(ss, line)) {
-        if (line.empty() || line.back() == L'\r') { if (!line.empty()) line.pop_back(); }
-        if (line.empty()) continue;
-        // Split by tab
-        std::vector<std::wstring> cols;
-        std::wistringstream ts(line);
-        std::wstring col;
-        while (std::getline(ts, col, L'\t')) cols.push_back(col);
-        if (cols.size() < 7) continue;
 
+    for (auto& line : split(r.output, L'\n')) {
+        auto cols = split(trimmed(line), L'\t');
+        if (cols.size() < 7) continue;
         DiskInfo d;
-        try { d.number = std::stoi(cols[0]); } catch (...) { continue; }
+        try {
+            d.number = std::stoi(cols[0]);
+            d.sizeBytes = std::stoull(cols[2]);
+        } catch (...) { continue; }
+        if (d.sizeBytes == 0) continue;  // a card reader without a card
         d.model = cols[1];
-        try { d.sizeBytes = std::stoull(cols[2]); } catch (...) {}
         d.busType = cols[3];
-        d.partStyle = cols[4];
+        d.instanceId = instanceIdFromPath(cols[4]);
         d.isSystem = cols[5] == L"True";
         d.isBoot = cols[6] == L"True";
-
-        if (cols.size() > 7 && !cols[7].empty()) {
-            std::wistringstream ps(cols[7]);
-            std::wstring pp;
-            while (std::getline(ps, pp, L';')) {
-                std::vector<std::wstring> pf;
-                std::wistringstream pfs(pp);
-                std::wstring f;
-                while (std::getline(pfs, f, L'|')) pf.push_back(f);
-                if (pf.size() >= 3) {
-                    PartitionInfo pi;
-                    try { pi.number = std::stoi(pf[0]); } catch (...) { continue; }
-                    try { pi.sizeBytes = std::stoull(pf[1]); } catch (...) {}
-                    pi.typeId = pf[2];
-                    if (pf.size() > 3) pi.label = pf[3];
-                    d.partitions.push_back(pi);
-                }
+        if (cols.size() > 7) {
+            for (auto& item : split(cols[7], L';')) {
+                auto f = split(item, L'|');
+                if (f.size() < 4) continue;
+                PartitionInfo p;
+                try {
+                    p.number = std::stoi(f[0]);
+                    p.sizeBytes = std::stoull(f[1]);
+                    p.offset = std::stoull(f[2]);
+                } catch (...) { continue; }
+                p.typeId = f[3];
+                if (f.size() > 4) p.letter = f[4];
+                d.partitions.push_back(p);
             }
+        }
+        if (!d.isSystem && !d.isBoot) {
+            HANDLE h = CreateFileW(physicalDrive(d.number).c_str(), GENERIC_READ,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+            for (auto& p : d.partitions) p.fs = readFs(h, p.offset);
+            if (d.partitions.empty()) d.fs = readFs(h, 0);
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
         }
         disks.push_back(std::move(d));
     }
     return disks;
 }
 
-// ── Attach / Detach ──────────────────────────────────────
+// ── Attach / release ─────────────────────────────────────
 
-bool Operations::attachDisk(int diskNum, bool bare, std::wstring& msg) {
-    wchar_t dev[64]; swprintf_s(dev, L"\\\\.\\PHYSICALDRIVE%d", diskNum);
-    std::vector<std::wstring> args = {L"--mount", dev};
-    if (bare) args.push_back(L"--bare");
-    auto r = bridge.runWSLMount(args, 30000);
-    
-    msg = r.output.empty() ? r.error : r.output;
-    if (r.success() || msg.find(L"already") != std::wstring::npos
-        || msg.find(L"ALREADY_ATTACHED") != std::wstring::npos
-        || msg.find(L"уже") != std::wstring::npos) {  // localized wsl.exe output
-        msg = L"Disk attached to WSL";
-        return true;
+std::map<std::wstring, uint64_t> Operations::blockDevices(const std::wstring& distro) {
+    std::map<std::wstring, uint64_t> devices;
+    auto r = bridge.runWSL(L"for d in /sys/block/sd*; do echo \"${d##*/} $(cat $d/size)\"; done", distro);
+    for (auto& line : split(r.output, L'\n')) {
+        std::wistringstream ss(line);
+        std::wstring name;
+        uint64_t sectors;
+        if (ss >> name >> sectors) devices[name] = sectors * 512;  // always 512, whatever the disk uses
+    }
+    return devices;
+}
+
+// The disk is always attached bare. Letting wsl.exe mount a partition would mount it
+// read-write, and a read-only mount of the same device is then refused by the kernel.
+std::wstring Operations::attachDisk(const DiskInfo& disk, const std::wstring& distro, std::wstring& msg) {
+    const auto before = blockDevices(distro);
+    auto known = m_attached.find(disk.number);
+    if (known != m_attached.end()) {
+        auto dev = before.find(known->second);
+        if (dev != before.end() && sameSize(dev->second, disk.sizeBytes)) return known->second;
+        m_attached.erase(known);
     }
 
-    if (msg.find(L"access") != std::wstring::npos || msg.find(L"denied") != std::wstring::npos
-        || msg.find(L"Отказано") != std::wstring::npos || msg.find(L"отказано") != std::wstring::npos)
-        msg = L"Access denied. Administrator privileges required.";
-    return false;
-}
-
-bool Operations::attachPartition(int diskNum, int partNum, const std::wstring& fsType, std::wstring& msg) {
-    wchar_t dev[64]; swprintf_s(dev, L"\\\\.\\PHYSICALDRIVE%d", diskNum);
-    std::vector<std::wstring> args = {L"--mount", dev, L"--partition", std::to_wstring(partNum)};
-    if (!fsType.empty()) { args.push_back(L"--type"); args.push_back(fsType); }
-    auto r = bridge.runWSLMount(args, 30000);
-
-    msg = r.output.empty() ? r.error : r.output;
-    if (r.success() || msg.find(L"already") != std::wstring::npos
-        || msg.find(L"ALREADY_ATTACHED") != std::wstring::npos
-        || msg.find(L"уже") != std::wstring::npos) {  // localized wsl.exe output
-        msg = L"Partition attached to WSL";
-        return true;
+    auto r = bridge.runWslExe(L"--mount " + physicalDrive(disk.number) + L" --bare");
+    const std::wstring out = r.output;
+    const bool already = !r.success() && (out.find(L"ALREADY_ATTACHED") != std::wstring::npos ||
+                                          out.find(L"already") != std::wstring::npos ||
+                                          out.find(L"уже") != std::wstring::npos);  // localized wsl.exe
+    if (!r.success() && !already) {
+        const bool denied = out.find(L"ACCESSDENIED") != std::wstring::npos || out.find(L"denied") != std::wstring::npos ||
+                            out.find(L"тказано") != std::wstring::npos;
+        msg = denied ? tr(S_OP_ACCESS_DENIED) : failureText(r);
+        return L"";
     }
 
-    return false;
-}
-
-bool Operations::detachDisk(int diskNum, std::wstring& msg) {
-    wchar_t dev[64]; swprintf_s(dev, L"\\\\.\\PHYSICALDRIVE%d", diskNum);
-    auto r = bridge.runWSLMount({L"--unmount", dev}, 30000);
-    if (r.success()) { msg = L"Disk detached from WSL"; return true; }
-    msg = r.output.empty() ? r.error : r.output;
-    return false;
-}
-
-bool Operations::safeEject(int diskNum, std::wstring& msg) {
-    detachDisk(diskNum, msg);
-    wchar_t ps[256];
-    swprintf_s(ps, L"$d=Get-Disk -Number %d;"
-        L"if($d.BusType -eq 'USB' -or $d.BusType -eq 'iScsi'){"
-        L"Set-Disk -Number %d -IsOffline $true;'OK'}else{'NOPE'}", diskNum, diskNum);
-    auto r = bridge.runPowerShell(ps);
-    if (r.success() && r.output.find(L"OK") != std::wstring::npos) {
-        msg = L"Disk safely ejected"; return true;
-    }
-    if (r.output.find(L"NOPE") != std::wstring::npos)
-        msg = L"Disk is not removable";
-    else msg = L"Eject failed";
-    return false;
-}
-
-// ── Detection ────────────────────────────────────────────
-
-std::wstring Operations::detectVolumeType(const std::wstring& device, const std::wstring& distro) {
-    auto r = bridge.runWSLRoot(L"blkid -o value -s TYPE " + q(device) + L" 2>/dev/null", distro);
-    if (r.success()) {
-        auto t = r.output; trimWS(t);
-        if (t == L"crypto_LUKS") return L"luks";
-        if (t == L"LVM2_member") return L"lvm";
-        return t;  // ext4, xfs, btrfs, etc.
-    }
-    return L"auto";
-}
-
-std::wstring Operations::findWSLDevice(int diskNum, int partNum, uint64_t diskSize, uint64_t expectedSize, const std::wstring& distro) {
-    auto r = bridge.runWSL(L"lsblk -b -n -o NAME,SIZE,TYPE -l 2>/dev/null", distro);
-    if (!r.success()) return L"";  // cannot enumerate — do not guess a device
-
-    std::wistringstream ss(r.output);
-    std::wstring line;
-    struct Candidate { std::wstring name; uint64_t diff; };
-    std::vector<Candidate> disks;
-    std::vector<Candidate> parts;
-
-    while (std::getline(ss, line)) {
-        std::wistringstream ts(line);
-        std::wstring name, typeStr; 
-        uint64_t sz = 0;
-        if (!(ts >> name >> sz >> typeStr)) continue;
-
-        // Skip non-sd/vdev names
-        if (name.substr(0, 2) != L"sd" && name.substr(0, 2) != L"vd") continue;
-
-        if (typeStr == L"disk") {
-            uint64_t diff = (sz > diskSize) ? (sz - diskSize) : (diskSize - sz);
-            if (diff < 1024 * 1024) disks.push_back({name, diff});
+    for (int i = 0; i < 15; i++) {  // the device shows up a moment later
+        if (i) Sleep(200);
+        const std::wstring name = pickDevice(before, blockDevices(distro), disk.sizeBytes, !already);
+        if (!name.empty()) {
+            m_attached[disk.number] = name;
+            return name;
         }
-        else if (typeStr == L"part") {
-            uint64_t diff = (sz > expectedSize) ? (sz - expectedSize) : (expectedSize - sz);
-            if (diff < 1024 * 1024) parts.push_back({name, diff});
-        }
+        if (already) break;
     }
-
-    // Sort by smallest difference
-    auto sortFn = [](const Candidate& a, const Candidate& b) { return a.diff < b.diff; };
-    std::sort(disks.begin(), disks.end(), sortFn);
-    std::sort(parts.begin(), parts.end(), sortFn);
-
-    // Partition requested: only trust an exact partition-size match
-    if (partNum > 0) return parts.empty() ? L"" : L"/dev/" + parts[0].name;
-
-    // Whole disk requested
-    return disks.empty() ? L"" : L"/dev/" + disks[0].name;
+    msg = tr(S_DEVICE_NOT_FOUND);
+    if (!already) bridge.runWslExe(L"--unmount " + physicalDrive(disk.number));
+    return L"";
 }
 
-// ── Mount Plain ──────────────────────────────────────────
-
-bool Operations::mountPlain(const std::wstring& device, const std::wstring& mountPoint,
-                             const std::wstring& fsType, const std::wstring& distro,
-                             bool readOnly, int diskNum, int partNum, std::wstring& msg) {
-    createMountPoint(mountPoint, distro);
-    auto r = bridge.runWSLRoot(mountCmd(fsType, readOnly, device, mountPoint), distro, 30000);
-
-    // Older WSL kernels lack the ntfs3 driver — retry with the legacy read-only one
-    if (!r.success() && fsType == L"ntfs3") {
-        r = bridge.runWSLRoot(mountCmd(L"ntfs", true, device, mountPoint), distro, 30000);
-        if (r.success()) {
-            { std::lock_guard<std::mutex> lk(m_mtx);
-            m_mounted.push_back({device, mountPoint, L"ntfs", diskNum, L"", L"", L"", distro}); }
-            msg = L"Mounted read-only with the legacy ntfs driver (kernel has no ntfs3)";
-            return true;
-        }
-    }
-    if (r.success()) {
-        { std::lock_guard<std::mutex> lk(m_mtx);
-        m_mounted.push_back({device, mountPoint, fsType.empty()?L"auto":fsType,
-                             diskNum, L"", L"", L"", distro}); }
-        msg = L"Volume mounted at " + mountPoint; return true;
-    }
-
-    if (sudoRefused(r)) {
-        msg = L"SUDO_PASSWORD_REQUIRED";
-    } else {
-        auto combined = r.output + L" " + r.error;
-        msg = L"Mount error: " + (combined.empty() ? L"exit code " + std::to_wstring(r.exitCode) : combined);
-    }
-    return false;
-}
-
-// ── Mount LUKS ───────────────────────────────────────────
-
-bool Operations::mountLUKS(const std::wstring& device, const std::wstring& mountPoint,
-                            const std::string& password, const std::wstring& keyfile,
-                            const std::wstring& fsType, const std::wstring& distro,
-                            bool readOnly, int diskNum, int partNum, std::wstring& msg) {
-    if (!ensureTools(distro, {L"cryptsetup"}, msg)) return false;
-    if (!createMountPoint(mountPoint, distro)) { msg = L"Failed to create mount point"; return false; }
-
-    // Convert a Windows keyfile path (C:\...) to a WSL path (/mnt/c/...)
-    std::wstring kf = keyfile;
-    if (!kf.empty() && (kf.find(L'\\') != std::wstring::npos ||
-                        (kf.size() > 1 && kf[1] == L':'))) {
-        std::wstring winPath = kf;
-        std::replace(winPath.begin(), winPath.end(), L'\\', L'/');
-        auto rp = bridge.runWSL(L"wslpath -u " + q(winPath), distro);
-        if (!rp.success()) { msg = L"Failed to convert keyfile path to WSL path"; return false; }
-        kf = rp.output;
-        trimWS(kf);
-        if (kf.empty()) { msg = L"Failed to convert keyfile path to WSL path"; return false; }
-    }
-
-    wchar_t nameBuf[64]; swprintf_s(nameBuf, L"luks_d%dp%d", diskNum, partNum);
-    std::wstring luksName = nameBuf;
-    std::wstring mapper = L"/dev/mapper/" + luksName;
-
-    // Open the container unless a previous run left it open already
-    if (!bridge.runWSL(L"test -e " + mapper, distro).success()) {
-        CommandResult r;
-        std::string pwd = password;
-        if (!pwd.empty() && pwd.back() != '\n') pwd += '\n';
-
-        // Small retry loop: the device may still be settling after attach
-        for (int i = 0; i < 3; i++) {
-            if (!kf.empty()) {
-                r = bridge.runWSLRoot(L"cryptsetup luksOpen " + q(device) + L" " + q(luksName) + L" --key-file " + q(kf), distro);
-            } else {
-                r = bridge.runWSLRoot(L"cryptsetup luksOpen " + q(device) + L" " + q(luksName) + L" -d -", distro, 60000, pwd);
-            }
-            if (r.success()) break;
-            if (r.output.find(L"does not exist") == std::wstring::npos) break;
-            Sleep(1000);
-        }
-
-        if (!r.success()) {
-            if (sudoRefused(r)) { msg = L"SUDO_PASSWORD_REQUIRED"; return false; }
-            auto combined = r.output + L" " + r.error;
-            if (combined.find(L"No key") != std::wstring::npos || combined.find(L"passphrase") != std::wstring::npos)
-                msg = L"LUKS: Incorrect password or key";
-            else msg = L"cryptsetup error: " + (combined.empty() ? L"exit code " + std::to_wstring(r.exitCode) : combined);
-            return false;
-        }
-    }
-
-    std::wstring innerFS = fsType;
-    if (innerFS.empty()) {
-        auto det = detectVolumeType(mapper, distro);
-        if (det == L"lvm") return mountLVM(mapper, mountPoint, distro, readOnly, diskNum, partNum, msg);
-        innerFS = det;
-    }
-
-    auto r = bridge.runWSLRoot(mountCmd(innerFS, readOnly, mapper, mountPoint), distro, 30000);
-    if (r.success()) {
-        { std::lock_guard<std::mutex> lk(m_mtx);
-        m_mounted.push_back({mapper, mountPoint, L"luks", diskNum, luksName, L"", L"", distro}); }
-        msg = L"LUKS volume mounted at " + mountPoint; return true;
-    }
-    bridge.runWSLRoot(L"cryptsetup luksClose " + q(luksName), distro);
-    msg = L"LUKS opened but mount failed";
-    return false;
-}
-
-// ── Mount LVM ────────────────────────────────────────────
-
-bool Operations::mountLVM(const std::wstring& device, const std::wstring& mountPoint,
-                           const std::wstring& distro, bool readOnly,
-                           int diskNum, int partNum, std::wstring& msg) {
-    if (!ensureTools(distro, {L"pvscan", L"vgscan", L"lvs"}, msg)) return false;
-    if (!createMountPoint(mountPoint, distro)) { msg = L"Failed to create mount point"; return false; }
-
-    bridge.runWSLRoot(L"pvscan --cache 2>/dev/null && vgscan 2>/dev/null && lvscan 2>/dev/null", distro, 15000);
-
-    auto r = bridge.runWSLRoot(L"pvs --noheadings -o vg_name " + q(device) + L" 2>/dev/null", distro);
-    std::wstring vg = r.output;
-    trimWS(vg);
-    if (vg.empty()) { msg = L"LVM volume group not found"; return false; }
-
-    bridge.runWSLRoot(L"vgchange -ay " + q(vg) + L" 2>/dev/null", distro);
-
-    r = bridge.runWSLRoot(L"lvs --noheadings -o lv_name " + q(vg) + L" 2>/dev/null", distro);
-    std::vector<std::wstring> lvs;
-    std::wistringstream ss(r.output);
-    std::wstring lv;
-    while (std::getline(ss, lv)) {
-        trimWS(lv);
-        if (!lv.empty()) lvs.push_back(lv);
-    }
-    if (lvs.empty()) { msg = L"Logical volumes not found"; return false; }
-
-    int ok = 0;
-    for (auto& lv : lvs) {
-        auto lvDev = L"/dev/" + vg + L"/" + lv;
-        auto mp = lvs.size() > 1 ? mountPoint + L"/" + lv : mountPoint;
-        createMountPoint(mp, distro);
-        auto fs = detectVolumeType(lvDev, distro);
-        if (bridge.runWSLRoot(mountCmd(fs, readOnly, lvDev, mp), distro, 30000).success()) {
-            { std::lock_guard<std::mutex> lk(m_mtx);
-            m_mounted.push_back({lvDev, mp, L"lvm", diskNum, L"", vg, lv, distro}); }
-            ok++;
-        }
-    }
-    if (ok > 0) {
-        wchar_t buf[128]; swprintf_s(buf, L"Mounted %d of %d LVs", ok, (int)lvs.size());
-        msg = buf; return true;
-    }
-    msg = L"Failed to mount LVs"; return false;
-}
-
-// ── Rescan ───────────────────────────────────────────────
-
-int Operations::rescanMounts(const std::wstring& distro) {
-    auto r = bridge.runWSL(L"mount", distro);
-    if (!r.success()) return 0;
-
-    int added = 0;
-    std::wistringstream ss(r.output);
-    std::wstring line;
-    while (std::getline(ss, line)) {
-        // <device> on <mountpoint> type <fs> (options)
-        std::wistringstream ts(line);
-        std::wstring dev, on, mp, typeKw, fs;
-        if (!(ts >> dev >> on >> mp >> typeKw >> fs)) continue;
-        if (on != L"on" || typeKw != L"type") continue;
-        if (dev.rfind(L"/dev/", 0) != 0) continue;               // only block devices
-        if (mp.rfind(L"/mnt/", 0) != 0) continue;                // only our namespace
-        if (mp.rfind(L"/mnt/wsl", 0) == 0) continue;             // WSL internals
-        if (mp.size() == 6) continue;                            // /mnt/c drive letters
-        if (fs == L"9p" || fs == L"drvfs" || fs == L"virtiofs") continue;
-
-        std::lock_guard<std::mutex> lk(m_mtx);
-        bool known = false;
-        for (auto& v : m_mounted) if (v.mountPoint == mp) { known = true; break; }
-        if (known) continue;
-
-        MountedVolume v{dev, mp, fs, -1, L"", L"", L"", distro};
-        // Recover teardown info from the device path
-        if (dev.rfind(L"/dev/mapper/luks_", 0) == 0) {
-            v.luksName = dev.substr(12); // after "/dev/mapper/"
-            v.volumeType = L"luks";
-        } else if (dev.rfind(L"/dev/mapper/", 0) == 0) {
-            // /dev/mapper/<vg>-<lv>, where a literal '-' in a name is doubled to '--'
-            std::wstring name = dev.substr(12);
-            size_t sep = std::wstring::npos;
-            for (size_t i = 0; i < name.size(); i++) {
-                if (name[i] != L'-') continue;
-                if (i + 1 < name.size() && name[i + 1] == L'-') { i++; continue; }
-                sep = i; break;
-            }
-            if (sep != std::wstring::npos) {
-                auto unesc = [](std::wstring s) {
-                    std::wstring o;
-                    for (size_t k = 0; k < s.size(); k++) {
-                        if (s[k] == L'-' && k + 1 < s.size() && s[k + 1] == L'-') { o += L'-'; k++; }
-                        else o += s[k];
-                    }
-                    return o;
-                };
-                v.lvmVG = unesc(name.substr(0, sep));
-                v.lvmLV = unesc(name.substr(sep + 1));
-                v.volumeType = L"lvm";
-            }
-        } else {
-            auto s1 = dev.find(L'/', 5);
-            if (s1 != std::wstring::npos && dev.find(L'/', s1 + 1) == std::wstring::npos) {
-                // /dev/<vg>/<lv>
-                v.lvmVG = dev.substr(5, s1 - 5);
-                v.lvmLV = dev.substr(s1 + 1);
-                v.volumeType = L"lvm";
-            }
-        }
-        m_mounted.push_back(std::move(v));
-        added++;
-    }
-    return added;
-}
-
-// ── Unmount ──────────────────────────────────────────────
-
-bool Operations::unmountByMountPoint(const std::wstring& mountPoint, std::wstring& msg) {
-    // Copy volume info under lock, run slow WSL commands without it
-    MountedVolume v;
-    bool found = false;
-    {
-        std::lock_guard<std::mutex> lk(m_mtx);
-        for (auto& m : m_mounted) {
-            if (m.mountPoint == mountPoint) { v = m; found = true; break; }
-        }
-    }
-    if (!found) { msg = L"Volume not found"; return false; }
-    auto d = v.distro;
-
-    auto r = bridge.runWSLRoot(L"umount " + q(v.mountPoint) + L" 2>/dev/null", d);
-    if (!r.success()) {
-        r = bridge.runWSLRoot(L"umount -l " + q(v.mountPoint) + L" 2>/dev/null", d);
-        if (!r.success()) { msg = L"Failed to unmount. Volume may be busy."; return false; }
-    }
-    if (!v.lvmVG.empty())
-        bridge.runWSLRoot(L"vgchange -an " + q(v.lvmVG) + L" 2>/dev/null", d);
-    if (!v.luksName.empty())
-        bridge.runWSLRoot(L"cryptsetup luksClose " + q(v.luksName) + L" 2>/dev/null", d);
-
-    {
-        std::lock_guard<std::mutex> lk(m_mtx);
-        for (auto it = m_mounted.begin(); it != m_mounted.end(); ++it) {
-            if (it->mountPoint == mountPoint) { m_mounted.erase(it); break; }
-        }
-    }
-    msg = L"Volume unmounted";
+// Gives the disk back to Windows unless another volume on it is still in use
+bool Operations::releaseDisk(int diskNum, std::wstring& msg) {
+    if (diskNum < 0) return true;
+    for (auto& v : mounted()) if (v.diskNumber == diskNum) return true;
+    auto r = bridge.runWslExe(L"--unmount " + physicalDrive(diskNum));
+    if (!r.success()) { msg = trf(S_OP_DETACH_FAILED, failureText(r).c_str()); return false; }
+    m_attached.erase(diskNum);
     return true;
 }
 
-bool Operations::unmountAll(std::wstring& msg) {
-    std::vector<std::wstring> mps;
-    {
-        std::lock_guard<std::mutex> lk(m_mtx);
-        for (auto& m : m_mounted) mps.push_back(m.mountPoint);
+// Windows and Linux number partitions differently, the offset is the same for both
+std::wstring Operations::partitionDevice(const std::wstring& base, uint64_t offset, const std::wstring& distro) {
+    const std::wstring script =
+        L"for p in /sys/block/" + base + L"/" + base + L"*; do"
+        L" [ \"$(cat $p/start 2>/dev/null)\" = " + std::to_wstring(offset / 512) + L" ] && echo ${p##*/}; done; true";
+    for (int i = 0; i < 15; i++) {
+        if (i) Sleep(200);
+        const std::wstring name = trimmed(bridge.runWSL(script, distro).output);
+        if (name.rfind(base, 0) == 0) return L"/dev/" + name;
     }
-    int n = 0, failed = 0;
-    for (auto& mp : mps) {
-        std::wstring m;
-        if (unmountByMountPoint(mp, m)) n++; else failed++;
-    }
-    wchar_t buf[96];
-    if (failed > 0)
-        swprintf_s(buf, L"Unmounted %d volume(s), %d failed (busy?)", n, failed);
-    else
-        swprintf_s(buf, L"Unmounted %d volume(s)", n);
-    msg = buf;
-    return failed == 0;
+    return L"";
 }
 
-// ── VHDX Compaction ──────────────────────────────────────
+// ── Connect ──────────────────────────────────────────────
 
-static uint64_t FileSizeOf(const std::wstring& path) {
+std::wstring Operations::detectType(const std::wstring& device, const std::wstring& distro) {
+    // busybox blkid does not know LVM, hence the second look at the first sectors
+    auto r = bridge.runWSL(L"blkid " + q(device) + L" 2>/dev/null; dd if=" + q(device) +
+                           L" bs=512 count=4 2>/dev/null | grep -q LABELONE && echo ' TYPE=\"LVM2_member\"'; true", distro);
+    return fsFromBlkid(r.output);
+}
+
+bool Operations::ensureTool(const std::wstring& cmd, const std::wstring& package,
+                            const std::wstring& distro, std::wstring& msg) {
+    const std::wstring have = L"command -v " + cmd + L" >/dev/null";
+    if (bridge.runWSL(have, distro).success()) return true;
+    if (!confirm(trf(S_INSTALL_TOOLS, package.c_str(), distro.c_str()), false)) { msg.clear(); return false; }
+    auto r = bridge.runWSL(
+        L"has() { command -v $1 >/dev/null; }\n"
+        L"if has apt-get; then export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y " + package + L"\n"
+        L"elif has apk; then apk add " + package + L"\n"
+        L"elif has dnf; then dnf install -y " + package + L"\n"
+        L"elif has zypper; then zypper -n install " + package + L"\n"
+        L"elif has pacman; then pacman -S --noconfirm --needed " + package + L"\n"
+        L"else echo 'no known package manager'; false\n"
+        L"fi && " + have, distro, 600000);
+    if (r.success()) return true;
+    msg = trf(S_OP_TOOLS_FAILED, package.c_str(), distro.c_str(), failureText(r).c_str());
+    return false;
+}
+
+bool Operations::connect(const DiskInfo& disk, const PartitionInfo& part, const MountOptions& o, std::wstring& msg) {
+    std::lock_guard<std::mutex> op(m_opMtx);
+    if (disk.isSystem || disk.isBoot) { msg = tr(S_SYSTEM_DISK_BLOCKED); return false; }
+    for (auto& m : mounted())
+        if (m.distro == o.distro && m.mountPoint == o.mountPoint) {
+            msg = trf(S_MOUNT_POINT_IN_USE, o.mountPoint.c_str());
+            return false;
+        }
+
+    const std::wstring base = attachDisk(disk, o.distro, msg);
+    if (base.empty()) return false;
+
+    MountedVolume v;
+    v.distro = o.distro;
+    v.readOnly = o.readOnly;
+    v.diskNumber = disk.number;
+    v.partOffset = part.offset;
+    const std::wstring dev = part.number ? partitionDevice(base, part.offset, o.distro) : L"/dev/" + base;
+    bool ok = false;
+    if (dev.empty()) msg = tr(S_DEVICE_NOT_FOUND);
+    else ok = mountDevice(dev, o.mountPoint, o.type, v, msg);
+
+    if (!ok) {
+        std::wstring release;
+        if (!releaseDisk(disk.number, release)) msg += (msg.empty() ? L"" : L"\n\n") + release;
+    }
+    return ok;
+}
+
+bool Operations::mountDevice(const std::wstring& device, const std::wstring& mountPoint, const std::wstring& type,
+                             MountedVolume v, std::wstring& msg) {
+    std::wstring fs = type.empty() ? detectType(device, v.distro) : type;
+    if (!fs.empty()) v.type += (v.type.empty() ? L"" : L" + ") + fs;
+    if (fs == L"luks") return mountLuks(device, mountPoint, v, msg);
+    if (fs == L"lvm") return mountLvm(device, mountPoint, v, msg);
+
+    auto mount = [&](const std::wstring& driver, bool readOnly) {
+        return bridge.runWSL(L"mkdir -p " + q(mountPoint) + L" && mount" +
+                             (driver.empty() ? L"" : L" -t " + q(driver)) + (readOnly ? L" -o ro " : L" ") +
+                             q(device) + L" " + q(mountPoint), v.distro, 60000);
+    };
+    auto r = mount(fs == L"ntfs" ? L"ntfs3" : fs, v.readOnly);
+    msg = trf(S_OP_MOUNTED_AT, mountPoint.c_str());
+    if (!r.success() && fs == L"ntfs") {
+        // Kernels without ntfs3 still have the old driver, which only reads
+        auto old = mount(L"ntfs", true);
+        if (old.success()) {
+            r = old;
+            if (!v.readOnly) msg = tr(S_OP_NTFS_FALLBACK);
+            v.readOnly = true;
+        }
+    }
+    if (!r.success()) { msg = trf(S_OP_MOUNT_ERROR, failureText(r).c_str()); return false; }
+
+    v.mountPoint = mountPoint;
+    // WSL stops a distribution nothing runs in, and the mounts go with it. This waits
+    // for the volume to be unmounted and then ends by itself.
+    bridge.startDetached(L"while grep -qF " + q(L" " + mountPoint + L" ") + L" /proc/mounts; do sleep 5; done", v.distro);
+    std::lock_guard<std::mutex> lk(m_mtx);
+    m_mounted.push_back(v);
+    return true;
+}
+
+bool Operations::mountLuks(const std::wstring& device, const std::wstring& mountPoint, MountedVolume v, std::wstring& msg) {
+    if (!ensureTool(L"cryptsetup", L"cryptsetup", v.distro, msg)) return false;
+    auto id = bridge.runWSL(L"cryptsetup luksUUID " + q(device), v.distro);
+    if (!id.success()) { msg = trf(S_OP_CRYPTSETUP_ERROR, failureText(id).c_str()); return false; }
+    // Named after the container, so that one left open is never taken for another
+    auto lines = split(trimmed(id.output), L'\n');
+    const std::wstring name = L"luks-" + trimmed(lines.back());
+    const std::wstring close = L"cryptsetup luksClose " + q(name);
+    bridge.runWSL(L"[ ! -e /dev/mapper/" + name + L" ] || " + close, v.distro);
+
+    for (bool retry = false;; retry = true) {
+        std::string key;
+        if (!askKey(retry, key)) { msg.clear(); return false; }
+        auto r = bridge.runWSL(L"cryptsetup luksOpen --key-file=- " + q(device) + L" " + q(name), v.distro, 120000, key);
+        SecureZeroMemory(key.data(), key.size());
+        if (r.success()) break;
+        if (r.exitCode == 2) continue;  // cryptsetup: no key available with this passphrase
+        msg = trf(S_OP_CRYPTSETUP_ERROR, failureText(r).c_str());
+        return false;
+    }
+    v.closeCmds.insert(v.closeCmds.begin(), close);
+    if (mountDevice(L"/dev/mapper/" + name, mountPoint, L"", v, msg)) return true;
+    bridge.runWSL(close, v.distro);
+    return false;
+}
+
+bool Operations::mountLvm(const std::wstring& device, const std::wstring& mountPoint, MountedVolume v, std::wstring& msg) {
+    if (!ensureTool(L"vgchange", L"lvm2", v.distro, msg)) return false;
+    const std::wstring vg = trimmed(bridge.runWSL(
+        L"pvscan --cache >/dev/null 2>&1; pvs --noheadings -o vg_name " + q(device) + L" 2>/dev/null", v.distro).output);
+    if (vg.empty()) { msg = tr(S_OP_VG_NOT_FOUND); return false; }
+
+    const std::wstring close = L"vgchange -an " + q(vg);
+    auto r = bridge.runWSL(L"vgchange -ay " + q(vg) + L" >/dev/null 2>&1; vgscan --mknodes >/dev/null 2>&1;"
+                           L" lvs --noheadings --separator '|' -o lv_name,lv_dm_path " + q(vg) + L" 2>/dev/null",
+                           v.distro, 60000);
+    struct LV { std::wstring name, path, fs; };
+    std::vector<LV> lvs;
+    for (auto& line : split(r.output, L'\n')) {
+        auto f = split(trimmed(line), L'|');
+        if (f.size() < 2) continue;
+        const std::wstring fs = detectType(f[1], v.distro);
+        if (fs != L"swap") lvs.push_back({f[0], f[1], fs});
+    }
+    v.closeCmds.insert(v.closeCmds.begin(), close);
+
+    int ok = 0;
+    msg = tr(S_OP_LV_NOT_FOUND);
+    for (auto& lv : lvs)
+        if (mountDevice(lv.path, lvs.size() > 1 ? mountPoint + L"/" + lv.name : mountPoint, lv.fs, v, msg)) ok++;
+    if (ok == 0) { bridge.runWSL(close, v.distro); return false; }
+    if (lvs.size() > 1) msg = trf(S_OP_LV_MOUNTED, ok, (int)lvs.size());
+    return true;
+}
+
+// ── Mounted volumes ──────────────────────────────────────
+
+std::vector<MountedVolume> Operations::mounted() const {
+    std::lock_guard<std::mutex> lk(m_mtx);
+    return m_mounted;
+}
+
+// Prints a line for parseMountLine() per mounted block device. The layers
+// are followed down through sysfs, so volumes left by an earlier run close properly.
+static const wchar_t* const kListMounts = LR"sh(while read -r src mp fs opts rest; do
+  case $src in /dev/loop*) continue ;; /dev/*) ;; *) continue ;; esac
+  n=${src##*/}; p=/sys/class/block/$n
+  if [ ! -e $p ]; then
+    for d in /sys/block/dm-*; do [ "$(cat $d/dm/name 2>/dev/null)" = "$n" ] && p=$d; done
+  fi
+  layers=
+  while [ -d $p/dm ]; do
+    layers="$layers $(cut -d- -f1 $p/dm/uuid):$(cat $p/dm/name)"
+    set -- $p/slaves/*; [ -e "$1" ] || break
+    p=/sys/class/block/${1##*/}
+  done
+  start=0; b=${p##*/}
+  if [ -f $p/partition ]; then start=$(cat $p/start); b=$(readlink -f $p); b=${b%/*}; b=${b##*/}; fi
+  echo "$mp|$fs|$opts|$b|$(cat /sys/class/block/$b/size)|$start|$layers"
+done < /proc/mounts)sh";
+
+int Operations::syncMounts(const std::vector<DiskInfo>& disks) {
+    std::lock_guard<std::mutex> op(m_opMtx);
+    const auto old = mounted();
+    std::vector<MountedVolume> now;
+    int added = 0;
+    for (auto& distro : bridge.getRunningDistros()) {
+        if (WSLBridge::isDockerDistro(distro)) continue;
+        auto r = bridge.runWSL(kListMounts, distro);
+        if (!r.success()) {  // no answer is not the same as no mounts
+            for (auto& v : old) if (v.distro == distro) now.push_back(v);
+            continue;
+        }
+        for (auto& line : split(r.output, L'\n')) {
+            MountedVolume v;
+            std::wstring base;
+            uint64_t size = 0;
+            if (!parseMountLine(trimmed(line), v, base, size)) continue;
+            v.distro = distro;
+            auto known = std::find_if(old.begin(), old.end(), [&](const MountedVolume& o) {
+                return o.distro == distro && o.mountPoint == v.mountPoint;
+            });
+            if (known != old.end()) { now.push_back(*known); continue; }
+            // Of the rest, only /mnt can be ours: the others belong to WSL itself
+            if (v.mountPoint.rfind(L"/mnt/", 0) != 0 || v.mountPoint.rfind(L"/mnt/wsl", 0) == 0) continue;
+            const DiskInfo* match = nullptr;
+            int matches = 0;
+            for (auto& d : disks)
+                if (!d.isSystem && !d.isBoot && sameSize(d.sizeBytes, size)) { match = &d; matches++; }
+            if (matches == 1 && base.rfind(L"sd", 0) == 0) {
+                v.diskNumber = match->number;
+                m_attached[match->number] = base;
+            }
+            now.push_back(v);
+            added++;
+        }
+    }
+    std::lock_guard<std::mutex> lk(m_mtx);
+    m_mounted = std::move(now);
+    return added;
+}
+
+// An Explorer window looking at the volume keeps it busy
+static void closeExplorerWindows(WSLBridge& bridge, const std::wstring& path) {
+    std::wstring p;
+    for (wchar_t c : path) { p += c; if (c == L'\'') p += c; }
+    bridge.runPowerShell(
+        L"$p='" + p + L"'; (New-Object -ComObject Shell.Application).Windows() | ForEach-Object { try {"
+        L" $w=$_.Document.Folder.Self.Path;"
+        L" if ($w -eq $p -or $w.StartsWith($p + '\\', 'OrdinalIgnoreCase')) { $_.Quit() } } catch {} }", 10000);
+}
+
+bool Operations::disconnectOne(const std::wstring& distro, const std::wstring& mountPoint, std::wstring& msg) {
+    MountedVolume v;
+    for (auto& m : mounted()) if (m.distro == distro && m.mountPoint == mountPoint) v = m;
+    if (v.mountPoint.empty()) return true;
+
+    // Never lazily (umount -l): that reports success while files are still being written
+    const std::wstring umount = L"umount " + q(mountPoint);
+    auto r = bridge.runWSL(umount, distro, 300000);  // flushing to a slow drive takes a while
+    if (!r.success()) {
+        closeExplorerWindows(bridge, uncPath(distro, mountPoint));
+        for (int i = 0; i < 4 && !r.success(); i++) {
+            Sleep(700);
+            r = bridge.runWSL(umount, distro, 300000);
+        }
+    }
+    // grep answers 1 when there is no such line: the volume went away without us
+    if (!r.success() && bridge.runWSL(L"grep -qF " + q(L" " + mountPoint + L" ") + L" /proc/mounts", distro).exitCode != 1) {
+        msg = trf(S_OP_UMOUNT_BUSY, mountPoint.c_str());
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        m_mounted.erase(std::remove_if(m_mounted.begin(), m_mounted.end(), [&](const MountedVolume& m) {
+            return m.distro == distro && m.mountPoint == mountPoint;
+        }), m_mounted.end());
+    }
+
+    const auto rest = mounted();
+    for (auto& cmd : v.closeCmds) {
+        // A volume group or container shared with another mounted volume stays open
+        const bool shared = std::any_of(rest.begin(), rest.end(), [&](const MountedVolume& m) {
+            return std::find(m.closeCmds.begin(), m.closeCmds.end(), cmd) != m.closeCmds.end();
+        });
+        if (shared) continue;
+        CommandResult c;
+        for (int i = 0; i < 4 && !c.success(); i++) {
+            if (i) Sleep(500);
+            c = bridge.runWSL(cmd, distro);
+        }
+        if (!c.success()) { msg = trf(S_OP_CLOSE_FAILED, failureText(c).c_str()); return false; }
+    }
+    if (!releaseDisk(v.diskNumber, msg)) return false;
+    msg = tr(S_OP_VOL_UNMOUNTED);
+    return true;
+}
+
+bool Operations::disconnect(const std::wstring& distro, const std::wstring& mountPoint, std::wstring& msg) {
+    std::lock_guard<std::mutex> op(m_opMtx);
+    return disconnectOne(distro, mountPoint, msg);
+}
+
+bool Operations::disconnectAll(std::wstring& msg) {
+    std::lock_guard<std::mutex> op(m_opMtx);
+    bool ok = true;
+    std::wstring failures;
+    for (auto& v : mounted()) {
+        if (disconnectOne(v.distro, v.mountPoint, msg)) continue;
+        ok = false;
+        failures += (failures.empty() ? L"" : L"\n") + msg;
+    }
+    if (!ok) msg = failures;
+    return ok;
+}
+
+bool Operations::eject(const DiskInfo& disk, std::wstring& msg) {
+    std::lock_guard<std::mutex> op(m_opMtx);
+    for (auto& v : mounted())
+        if (v.diskNumber == disk.number && !disconnectOne(v.distro, v.mountPoint, msg)) return false;
+    if (m_attached.count(disk.number) && !releaseDisk(disk.number, msg)) return false;
+
+    std::wstring id = disk.instanceId;
+    for (int i = 0; i < 5; i++) {  // Windows needs a moment to take the disk back
+        if (i) Sleep(700);
+        DEVINST dev, parent;
+        if (CM_Locate_DevNodeW(&dev, id.data(), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS ||
+            CM_Get_Parent(&parent, dev, 0) != CR_SUCCESS)
+            continue;
+        PNP_VETO_TYPE veto = PNP_VetoTypeUnknown;
+        wchar_t by[MAX_PATH] = {};
+        if (CM_Request_Device_EjectW(parent, &veto, by, MAX_PATH, 0) == CR_SUCCESS && veto == PNP_VetoTypeUnknown) {
+            msg = tr(S_OP_EJECTED);
+            return true;
+        }
+        bridge.note(L"! eject refused, veto type " + std::to_wstring((int)veto) + L" by " + by);
+    }
+    msg = tr(S_OP_EJECT_FAILED);
+    return false;
+}
+
+void Operations::openInExplorer(const std::wstring& distro, const std::wstring& mountPoint) {
+    ShellExecuteW(nullptr, L"explore", uncPath(distro, mountPoint).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+// ── VHDX compaction ──────────────────────────────────────
+
+static uint64_t fileSizeOf(const std::wstring& path) {
     WIN32_FILE_ATTRIBUTE_DATA fad{};
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) return 0;
     return ((uint64_t)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
 }
 
-std::wstring WSLImage::sizeDisplay() const { return FormatSize(sizeBytes); }
-
-// Enumerate all registered WSL distributions with their VHDX images
 std::vector<WSLImage> Operations::getWSLImages() {
     std::vector<WSLImage> images;
-    auto r = bridge.runPowerShell(
-        L"Get-ChildItem HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss -EA SilentlyContinue"
-        L" | ForEach-Object { $p = Get-ItemProperty $_.PSPath;"
-        L" if ($p.DistributionName -and $p.BasePath) {"
-        L" \"$($p.DistributionName)`t$(Join-Path $p.BasePath 'ext4.vhdx')\" } }", 15000);
-    if (!r.success()) return images;
-
-    std::wistringstream ss(r.output);
-    std::wstring line;
-    while (std::getline(ss, line)) {
-        trimWS(line);
-        auto tab = line.find(L'\t');
-        if (tab == std::wstring::npos) continue;
-        WSLImage img;
-        img.name = line.substr(0, tab);
-        img.vhdxPath = line.substr(tab + 1);
-        if (img.vhdxPath.rfind(L"\\\\?\\", 0) == 0)
-            img.vhdxPath = img.vhdxPath.substr(4); // BasePath may carry a \\?\ prefix
-        img.sizeBytes = FileSizeOf(img.vhdxPath);
-        if (img.sizeBytes == 0) continue; // image file missing
-        images.push_back(std::move(img));
+    auto add = [&](const std::wstring& name, const std::wstring& path, const std::wstring& distro, const std::wstring& trim) {
+        const uint64_t size = fileSizeOf(path);
+        if (size) images.push_back({name, path, size, distro, trim});
+    };
+    HKEY root;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss", 0, KEY_READ, &root) != ERROR_SUCCESS)
+        return images;
+    wchar_t sub[256];
+    DWORD len = 256;
+    for (DWORD i = 0; RegEnumKeyExW(root, i, sub, &len, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; i++, len = 256) {
+        auto value = [&](const wchar_t* name) -> std::wstring {
+            wchar_t buf[1024];
+            DWORD size = sizeof(buf);
+            return RegGetValueW(root, sub, name, RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS ? buf : L"";
+        };
+        const std::wstring name = value(L"DistributionName");
+        std::wstring dir = value(L"BasePath"), file = value(L"VhdFileName");
+        if (name.empty() || dir.empty()) continue;
+        if (dir.rfind(L"\\\\?\\", 0) == 0) dir.erase(0, 4);
+        add(name, dir + L"\\" + (file.empty() ? L"ext4.vhdx" : file), name, L"/");
+        // Docker keeps images and volumes in a disk of its own, next to its distribution
+        if (WSLBridge::isDockerDistro(name))
+            add(L"Docker: images, volumes", dir.substr(0, dir.rfind(L'\\')) + L"\\disk\\docker_data.vhdx",
+                name, L"/mnt/docker-desktop-disk");
     }
+    RegCloseKey(root);
+    std::sort(images.begin(), images.end(), [](const WSLImage& a, const WSLImage& b) { return a.sizeBytes > b.sizeBytes; });
     return images;
 }
 
-bool Operations::compactDistro(const std::wstring& distro, const std::wstring& vhdxPath,
-                               bool zeroFree, std::wstring& msg) {
-    const std::wstring& vhdx = vhdxPath;
-    uint64_t before = FileSizeOf(vhdx);
-    if (before == 0) { msg = L"VHDX file not found: " + vhdx; return false; }
-
-    // 2. Optionally zero free space inside the distro so compact can reclaim it.
-    //    dd exits non-zero when the disk fills up — that is expected.
-    if (zeroFree) {
-        bridge.note(L"=== Compact 1/3: zeroing free space inside '" + distro +
-                    L"' (can take many minutes, dd fills the disk then removes the file)...");
-        bridge.runWSLRoot(
-            L"sh -c 'dd if=/dev/zero of=/.wslpm_zerofill bs=1M 2>/dev/null; sync;"
-            L" rm -f /.wslpm_zerofill; sync'",
-            distro, 1800000);
-    }
-
-    // 3. Shut down WSL entirely to release the VHDX file lock
-    bridge.note(L"=== Compact 2/3: shutting down WSL...");
-    bridge.CloseSession();
-    auto rs = bridge.RunProcess(WSLBridge::SysExe(L"wsl.exe") + L" --shutdown", 60000, "", OutEnc::UTF16LE);
-    if (rs.exitCode != 0) { msg = L"wsl --shutdown failed"; return false; }
-    Sleep(3000); // give the utility VM time to release the file
-
-    // 4. Compact via diskpart (works without Hyper-V's Optimize-VHD).
-    //    Unique temp name so a local user can't pre-place/redirect the script.
-    wchar_t tmpDir[MAX_PATH], scriptBuf[MAX_PATH];
-    GetTempPathW(MAX_PATH, tmpDir);
-    if (!GetTempFileNameW(tmpDir, L"wpm", 0, scriptBuf)) {
-        msg = L"Failed to create temp script file"; return false;
-    }
-    std::wstring scriptPath = scriptBuf;
-    std::wstring scriptW =
-        L"select vdisk file=\"" + vhdx + L"\"\r\n"
-        L"attach vdisk readonly\r\n"
-        L"compact vdisk\r\n"
-        L"detach vdisk\r\n";
+CommandResult Operations::runDiskpart(const std::wstring& script) {
+    // Unique temp name so a local user can't pre-place/redirect the script
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    GetTempPathW(MAX_PATH, dir);
+    if (!GetTempFileNameW(dir, L"wpm", 0, path)) return {-1, L"", tr(S_OP_TEMP_FAILED)};
     // diskpart reads /s scripts in the system ANSI codepage
-    int an = WideCharToMultiByte(CP_ACP, 0, scriptW.c_str(), (int)scriptW.size(), nullptr, 0, nullptr, nullptr);
-    std::string scriptA(an, 0);
-    WideCharToMultiByte(CP_ACP, 0, scriptW.c_str(), (int)scriptW.size(), scriptA.data(), an, nullptr, nullptr);
-    HANDLE hf = CreateFileW(scriptPath.c_str(), GENERIC_WRITE, 0, nullptr,
-                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hf == INVALID_HANDLE_VALUE) { msg = L"Failed to write diskpart script"; return false; }
+    const int n = WideCharToMultiByte(CP_ACP, 0, script.c_str(), (int)script.size(), nullptr, 0, nullptr, nullptr);
+    std::string ansi(n, 0);
+    WideCharToMultiByte(CP_ACP, 0, script.c_str(), (int)script.size(), ansi.data(), n, nullptr, nullptr);
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {-1, L"", tr(S_OP_TEMP_FAILED)};
     DWORD written;
-    WriteFile(hf, scriptA.data(), (DWORD)scriptA.size(), &written, nullptr);
-    CloseHandle(hf);
+    WriteFile(h, ansi.data(), (DWORD)ansi.size(), &written, nullptr);
+    CloseHandle(h);
+    auto r = bridge.RunProcess(WSLBridge::SysExe(L"diskpart.exe") + L" /s \"" + path + L"\"", 1800000, "", OutEnc::OEM, true);
+    DeleteFileW(path);
+    return r;
+}
 
-    bridge.note(L"=== Compact 3/3: diskpart compact vdisk (progress below)...");
-    // diskpart prints in the console OEM codepage; stream progress lines to the log
-    auto rd = bridge.RunProcess(WSLBridge::SysExe(L"diskpart.exe") + L" /s \"" + scriptPath + L"\"",
-                                1800000, "", OutEnc::OEM, true);
-    DeleteFileW(scriptPath.c_str());
-    if (rd.exitCode != 0) {
-        msg = L"diskpart compact failed (exit code " + std::to_wstring(rd.exitCode) + L"): " + rd.output;
+bool Operations::compact(const WSLImage& img, std::wstring& msg) {
+    std::lock_guard<std::mutex> op(m_opMtx);
+    const auto running = bridge.getRunningDistros();
+    auto isRunning = [&](const std::wstring& d) { return std::find(running.begin(), running.end(), d) != running.end(); };
+    if (std::any_of(running.begin(), running.end(), WSLBridge::isDockerDistro) && !confirm(tr(S_COMPACT_DOCKER), true)) {
+        msg.clear();
         return false;
     }
+    const uint64_t before = fileSizeOf(img.vhdxPath);
+    if (before == 0) { msg = trf(S_OP_VHDX_MISSING, img.vhdxPath.c_str()); return false; }
 
-    uint64_t after = FileSizeOf(vhdx);
-    uint64_t saved = before > after ? before - after : 0;
-    msg = L"VHDX compacted: " + FormatSize(before) + L" → " + FormatSize(after) +
-          L" (saved " + FormatSize(saved) + L")";
+    // Tells the image which blocks are free. Filling the free space with zeros would do
+    // it too, but the image may be declared far larger than the Windows drive it is on.
+    // Docker is not started just for this.
+    if (!WSLBridge::isDockerDistro(img.distro) || isRunning(img.distro)) {
+        bridge.note(L"=== Compact 1/3: trimming free space inside " + img.distro);
+        bridge.runWSL(L"fstrim " + q(img.trimPath), img.distro, 600000);
+    }
+
+    bridge.note(L"=== Compact 2/3: shutting down WSL");
+    if (!bridge.runWslExe(L"--shutdown", 60000).success()) { msg = tr(S_OP_SHUTDOWN_FAILED); return false; }
+    m_attached.clear();
+    Sleep(3000); // give the utility VM time to release the file
+
+    bridge.note(L"=== Compact 3/3: diskpart compact vdisk");
+    const std::wstring select = L"select vdisk file=\"" + img.vhdxPath + L"\"\r\n";
+    auto r = runDiskpart(select + L"attach vdisk readonly\r\ncompact vdisk\r\ndetach vdisk\r\n");
+    if (!r.success()) {
+        runDiskpart(select + L"detach vdisk\r\n");  // the script stops at the first error
+        msg = trf(S_OP_DISKPART_FAILED, failureText(r).c_str());
+        return false;
+    }
+    const uint64_t after = fileSizeOf(img.vhdxPath);
+    msg = trf(S_OP_COMPACTED, FormatSize(before).c_str(), FormatSize(after).c_str(),
+              FormatSize(before > after ? before - after : 0).c_str());
     return true;
-}
-
-// ── Explorer Integration ─────────────────────────────────
-
-bool Operations::createShortcut(const std::wstring& distro, const std::wstring& mountPoint,
-                                 const std::wstring& label, std::wstring& msg) {
-    auto unc = getUNCPath(distro, mountPoint);
-    auto lbl = label.empty() ? mountPoint.substr(mountPoint.rfind(L'/') + 1) : label;
-    if (lbl.empty()) lbl = L"WSL_Mount";
-
-    auto dir = shortcutDir();
-    auto lnkPath = dir + L"\\" + lbl + L".lnk";
-
-    CoInitialize(nullptr);
-    IShellLinkW* sl = nullptr;
-    HRESULT hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
-                                  IID_IShellLinkW, (void**)&sl);
-    if (SUCCEEDED(hr)) {
-        sl->SetPath(unc.c_str());
-        sl->SetDescription((L"WSL: " + mountPoint).c_str());
-        IPersistFile* pf = nullptr;
-        hr = sl->QueryInterface(IID_IPersistFile, (void**)&pf);
-        if (SUCCEEDED(hr)) {
-            pf->Save(lnkPath.c_str(), TRUE);
-            pf->Release();
-        }
-        sl->Release();
-    }
-
-    // Also put in user Links folder
-    wchar_t profile[MAX_PATH];
-    SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, 0, profile);
-    auto linksLnk = std::wstring(profile) + L"\\Links\\WSL_" + lbl + L".lnk";
-    CopyFileW(lnkPath.c_str(), linksLnk.c_str(), FALSE);
-
-    CoUninitialize();
-    msg = L"Shortcut created"; return true;
-}
-
-void Operations::openInExplorer(const std::wstring& distro, const std::wstring& mountPoint) {
-    auto p = getUNCPath(distro, mountPoint);
-    ShellExecuteW(nullptr, L"explore", p.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-}
-
-void Operations::cleanupShortcuts() {
-    auto dir = shortcutDir();
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((dir + L"\\*.lnk").c_str(), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do { DeleteFileW((dir + L"\\" + fd.cFileName).c_str()); } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
-    wchar_t profile[MAX_PATH];
-    SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, 0, profile);
-    auto linksDir = std::wstring(profile) + L"\\Links";
-    h = FindFirstFileW((linksDir + L"\\WSL_*.lnk").c_str(), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do { DeleteFileW((linksDir + L"\\" + fd.cFileName).c_str()); } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
 }

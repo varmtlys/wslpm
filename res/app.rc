@@ -3,19 +3,37 @@
 #include "..\\src\\resource.h"
 
 1 RT_MANIFEST "app.manifest"
+IDI_APP ICON "app.ico"
 
-IDD_DIALOG_PASSWORD DIALOGEX 0, 0, 200, 70
+IDD_DIALOG_PASSWORD DIALOGEX 0, 0, 240, 66
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Enter Password"
 FONT 9, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    LTEXT           "Enter password:", IDC_STATIC_TEXT, 7, 7, 186, 12
-    EDITTEXT        IDC_EDIT_PWD_INPUT, 7, 20, 186, 14, ES_PASSWORD | ES_AUTOHSCROLL
-    DEFPUSHBUTTON   "OK", IDOK, 89, 49, 50, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 143, 49, 50, 14
+    LTEXT           "Enter password:", IDC_STATIC_TEXT, 7, 7, 226, 12
+    EDITTEXT        IDC_EDIT_PWD_INPUT, 7, 21, 226, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    PUSHBUTTON      "Key file...", IDC_BTN_KEYFILE, 7, 45, 80, 14
+    DEFPUSHBUTTON   "OK", IDOK, 129, 45, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 183, 45, 50, 14
 END
 
-IDD_DIALOG_COMPACT DIALOGEX 0, 0, 340, 165
+// Texts are set at WM_INITDIALOG from the translation table; the ones here are
+// only what a resource editor shows.
+IDD_DIALOG_SETTINGS DIALOGEX 0, 0, 260, 92
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Settings"
+FONT 9, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT           "Language", IDC_LBL_LANGUAGE, 12, 15, 74, 12
+    COMBOBOX        IDC_COMBO_LANGUAGE, 90, 12, 158, 120,
+                    CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Theme", IDC_LBL_THEME, 12, 41, 74, 12
+    COMBOBOX        IDC_COMBO_THEME, 90, 38, 158, 100,
+                    CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON   "Close", IDOK, 198, 68, 50, 16
+END
+
+IDD_DIALOG_COMPACT DIALOGEX 0, 0, 340, 145
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Compact WSL Image"
 FONT 9, "MS Shell Dlg", 400, 0, 0x1
@@ -24,8 +42,6 @@ BEGIN
                     IDC_STATIC_COMPACT_INFO, 7, 7, 326, 12
     LISTBOX         IDC_LIST_IMAGES, 7, 21, 326, 95,
                     LBS_NOTIFY | WS_VSCROLL | WS_BORDER | WS_TABSTOP
-    AUTOCHECKBOX    "Zero free space inside the distro first (slow, best result)",
-                    IDC_CHECK_ZEROFREE, 7, 122, 326, 12
-    DEFPUSHBUTTON   "Compact", IDOK, 229, 144, 50, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 283, 144, 50, 14
+    DEFPUSHBUTTON   "Compact", IDOK, 229, 124, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 283, 124, 50, 14
 END

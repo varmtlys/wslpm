@@ -83,6 +83,7 @@ CommandResult WSLBridge::RunProcess(const std::wstring& commandLine,
                                     const std::string& stdinData,
                                     OutEnc enc,
                                     bool streamLog) {
+    std::lock_guard<std::mutex> runLock(m_runMtx);
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
 
     HANDLE hOutR = nullptr, hOutW = nullptr;
@@ -225,261 +226,75 @@ CommandResult WSLBridge::runPowerShell(const std::wstring& script, int timeoutMs
     return RunProcess(cmd, timeoutMs, "", OutEnc::UTF8);
 }
 
-// ── runWSL ───────────────────────────────────────────────
+// ── WSL ──────────────────────────────────────────────────
 
-static std::wstring bashEsc(const std::wstring& s) {
-    std::wstring res;
-    for (wchar_t c : s) {
-        if (c == L'\'') res += L"'\\''";
-        else res += c;
-    }
-    return res;
+static std::wstring rootShell(const std::wstring& distro) {
+    return WSLBridge::SysExe(L"wsl.exe") + L" -d \"" + distro + L"\" -u root -- sh";
 }
 
-CommandResult WSLBridge::runWSL(const std::wstring& command,
-                                 const std::wstring& distro,
-                                 const std::wstring& user,
-                                 int timeoutMs,
-                                 const std::string& stdinData) {
-    if (user.empty()) {
-        if (EnsureSession(distro)) {
-            return runInSession(command, timeoutMs, stdinData);
-        }
-    }
-
-    std::wstring cmd = SysExe(L"wsl.exe");
-    if (!distro.empty()) cmd += L" -d \"" + distro + L"\"";
-    if (!user.empty()) cmd += L" -u " + user;
-    cmd += L" -- bash -c '" + bashEsc(command) + L"'";
-    return RunProcess(cmd, timeoutMs, stdinData, OutEnc::UTF8);
+CommandResult WSLBridge::runWSL(const std::wstring& script, const std::wstring& distro,
+                                int timeoutMs, const std::string& secret) {
+    log(L"# " + script);
+    // The braces make sh read the whole script before it runs anything, so a command
+    // that reads its stdin cannot swallow the rest of it.
+    std::wstring body = L"{\n" + script + L"\n} </dev/null\n";
+    if (!secret.empty())
+        body = L"printf %s '" + Base64Encode(secret.data(), secret.size()) + L"' | base64 -d | {\n" + script + L"\n}\n";
+    return RunProcess(rootShell(distro), timeoutMs, WideToUTF8(body), OutEnc::UTF8);
 }
 
-bool WSLBridge::AuthorizeSudo(const std::wstring& distro) {
-    if (m_wslUserPassword.empty()) return false;
-    if (!EnsureSession(distro)) return false;
-
-    log(L"Authorizing sudo session...");
-    std::string pwd = WideToUTF8(m_wslUserPassword) + "\n";
-    std::string mark = "__AUTH_DONE__";
-    std::string fullCmd = "sudo -v -S -p 'SUDO_PROMPT' ; echo " + mark + " $?\n";
-    
-    DWORD written;
-    if (!WriteFile(m_session->hIn, fullCmd.data(), (DWORD)fullCmd.size(), &written, nullptr)) {
-        log(L"! Failed to write to session stdin");
-        return false;
-    }
-
-    std::string output;
-    char buf[1024];
-    DWORD bytesRead;
-    bool pwdSent = false;
-    bool finished = false;
-    int exitCode = -1;
-    size_t promptScanPos = 0;
-    ULONGLONG start = GetTickCount64();
-
-    while (GetTickCount64() - start < 15000) {
-        DWORD available = 0;
-        if (PeekNamedPipe(m_session->hOut, nullptr, 0, nullptr, &available, nullptr) && available > 0) {
-            if (ReadFile(m_session->hOut, buf, sizeof(buf) - 1, &bytesRead, nullptr) && bytesRead > 0) {
-                output.append(buf, bytesRead);
-
-                size_t promptPos = output.find("SUDO_PROMPT", promptScanPos);
-                if (promptPos != std::string::npos) {
-                    if (!pwdSent) {
-                        WriteFile(m_session->hIn, pwd.data(), (DWORD)pwd.size(), &written, nullptr);
-                        pwdSent = true;
-                        promptScanPos = promptPos + 11;
-                        log(L"Sudo: password sent.");
-                    } else {
-                        // A second prompt means the password was rejected;
-                        // kill the session so the pending prompt can't desync it
-                        log(L"! Sudo rejected the password");
-                        m_wslUserPassword.clear(); // force a re-prompt next time
-                        CloseSession();
-                        return false;
-                    }
-                }
-
-                size_t pos = output.find(mark);
-                if (pos != std::string::npos) {
-                    std::stringstream ss(output.substr(pos + mark.size()));
-                    ss >> exitCode;
-                    finished = true;
-                    break;
-                }
-            }
-        } else {
-            Sleep(50);
-        }
-    }
-
-    if (!finished) {
-        log(L"! Sudo authorization timed out");
-        CloseSession(); // leftover output would desync the session
-        return false;
-    }
-
-    m_sudoAuthorized = (exitCode == 0);
-    
-    if (m_sudoAuthorized) {
-        log(L"Sudo session authorized successfully.");
-    } else {
-        log(L"Sudo authorization failed (exit code " + std::to_wstring(exitCode) + L").");
-        m_wslUserPassword.clear(); // force a re-prompt next time
-    }
-
-    return m_sudoAuthorized;
-}
-
-bool WSLBridge::EnsureSession(const std::wstring& distro) {
-    if (m_session && m_session->distro == distro) {
-        // Check if still alive
-        DWORD exitCode;
-        if (GetExitCodeProcess(m_session->hProcess, &exitCode) && exitCode == STILL_ACTIVE)
-            return true;
-        CloseSession();
-    }
-    
-    CloseSession();
-    log(L"Opening persistent WSL session (" + distro + L")...");
-    
+void WSLBridge::startDetached(const std::wstring& script, const std::wstring& distro) {
+    std::lock_guard<std::mutex> runLock(m_runMtx);
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
-    HANDLE hInR, hInW, hOutR, hOutW;
-    if (!CreatePipe(&hInR, &hInW, &sa, 0)) return false;
-    if (!CreatePipe(&hOutR, &hOutW, &sa, 0)) {
-        CloseHandle(hInR); CloseHandle(hInW);
-        return false;
-    }
-    SetHandleInformation(hInW, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(hOutR, HANDLE_FLAG_INHERIT, 0);
-
+    HANDLE inR = nullptr, inW = nullptr;
+    if (!CreatePipe(&inR, &inW, &sa, 0)) return;
+    SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                             OPEN_EXISTING, 0, nullptr);
     STARTUPINFOW si{};
     si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.hStdInput = hInR;
-    si.hStdOutput = hOutW;
-    si.hStdError = hOutW;
-    si.wShowWindow = SW_HIDE;
-
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = inR;
+    si.hStdOutput = si.hStdError = nul;
     PROCESS_INFORMATION pi{};
-    std::wstring cmd = SysExe(L"wsl.exe");
-    if (!distro.empty()) cmd += L" -d \"" + distro + L"\"";
-    cmd += L" -- bash";
-
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        CloseHandle(hInR); CloseHandle(hInW); CloseHandle(hOutR); CloseHandle(hOutW);
-        return false;
+    std::wstring cmd = rootShell(distro);
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        const std::string body = WideToUTF8(script + L"\n");
+        DWORD written;
+        WriteFile(inW, body.data(), (DWORD)body.size(), &written, nullptr);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
     }
-    CloseHandle(hInR); CloseHandle(hOutW);
-    CloseHandle(pi.hThread);
-
-    m_session = new Session{pi.hProcess, hInW, hOutR, distro};
-    
-    // Small wait for bash to start
-    Sleep(200);
-    return true;
+    CloseHandle(inR);
+    CloseHandle(inW);
+    CloseHandle(nul);
 }
 
-void WSLBridge::CloseSession() {
-    if (!m_session) return;
-    TerminateProcess(m_session->hProcess, 0);
-    CloseHandle(m_session->hProcess);
-    CloseHandle(m_session->hIn);
-    CloseHandle(m_session->hOut);
-    delete m_session;
-    m_session = nullptr;
-    m_sudoAuthorized = false;
+CommandResult WSLBridge::runWslExe(const std::wstring& args, int timeoutMs) {
+    return RunProcess(SysExe(L"wsl.exe") + L" " + args, timeoutMs, "", OutEnc::UTF16LE);
 }
 
-CommandResult WSLBridge::runInSession(const std::wstring& command, int timeoutMs, const std::string& stdinData) {
-    if (!m_session) return {-1, L"", L"No session"};
-    
-    std::string mark = "__B_OUT_END__";
-    std::wstring cmdW;
-    std::string dataPart;
-
-    if (stdinData.empty()) {
-        cmdW = command + L" ; echo " + UTF8ToWide(mark) + L" $?\n";
-    } else {
-        // Wrap command to read from heredoc
-        cmdW = L"base64 -d << 'EOF_B64' | (" + command + L") ; echo " + UTF8ToWide(mark) + L" $?\n";
-        dataPart = WideToUTF8(Base64Encode(stdinData.data(), stdinData.size())) + "\nEOF_B64\n";
+std::vector<std::wstring> WSLBridge::getRunningDistros() {
+    std::vector<std::wstring> names;
+    auto r = runWslExe(L"--list --running --quiet", 10000);
+    if (!r.success()) return names;  // nothing is running
+    std::wistringstream ss(r.output);
+    std::wstring line;
+    while (std::getline(ss, line)) {
+        while (!line.empty() && (line.back() == L'\r' || line.back() == L' ')) line.pop_back();
+        if (!line.empty()) names.push_back(line);
     }
-    
-    std::string cmdA = WideToUTF8(cmdW);
-    
-    DWORD written;
-    WriteFile(m_session->hIn, cmdA.c_str(), (DWORD)cmdA.size(), &written, nullptr);
-    if (!dataPart.empty()) {
-        WriteFile(m_session->hIn, dataPart.c_str(), (DWORD)dataPart.size(), &written, nullptr);
-    }
-    
-    std::string output;
-    char buf[4096];
-    DWORD bytesRead;
-    ULONGLONG start = GetTickCount64();
-    
-    while (GetTickCount64() - start < (ULONGLONG)timeoutMs) {
-        DWORD available = 0;
-        if (PeekNamedPipe(m_session->hOut, nullptr, 0, nullptr, &available, nullptr) && available > 0) {
-            if (ReadFile(m_session->hOut, buf, sizeof(buf)-1, &bytesRead, nullptr) && bytesRead > 0) {
-                output.append(buf, bytesRead);
-                size_t pos = output.find(mark);
-                if (pos != std::string::npos) {
-                    // Extract exit code
-                    std::string tail = output.substr(pos + mark.size());
-                    output.erase(pos);
-                    // Trim output
-                    while(!output.empty()&&(output.back()=='\r'||output.back()=='\n')) output.pop_back();
-                    
-                    int ec = -1;
-                    std::stringstream ss(tail);
-                    ss >> ec;
-                    return {ec, UTF8ToWide(output), L""};
-                }
-            }
-        } else {
-            Sleep(50);
-        }
-    }
-    
-    // Leftover output/marker in the pipe would corrupt the next command — drop the session
-    CloseSession();
-    return {-1, UTF8ToWide(output), L"Timeout waiting for command completion"};
+    return names;
 }
 
-CommandResult WSLBridge::runWSLRoot(const std::wstring& command,
-                                     const std::wstring& distro,
-                                     int timeoutMs,
-                                     const std::string& stdinData) {
-    // 1. If not authorized, try to authorize
-    if (!m_sudoAuthorized && !m_wslUserPassword.empty()) {
-        AuthorizeSudo(distro);
-    }
-
-    // 2. Run non-interactively; callers detect a sudo refusal from the output
-    CommandResult r = runWSL(L"sudo -n " + command, distro, L"", timeoutMs, stdinData);
-    if (r.success()) m_sudoAuthorized = true;
-    return r;
-}
-
-CommandResult WSLBridge::runWSLMount(const std::vector<std::wstring>& args, int timeoutMs) {
-    std::wstring cmd = SysExe(L"wsl.exe");
-    for (auto& a : args) cmd += L" " + a;
-    return RunProcess(cmd, timeoutMs, "", OutEnc::UTF16LE); // wsl.exe native output
-}
-
-// ── Checks ───────────────────────────────────────────────
-
-bool WSLBridge::checkWSLInstalled() {
-    return RunProcess(SysExe(L"wsl.exe") + L" -l -v", 10000, "", OutEnc::UTF16LE).success();
+bool WSLBridge::isDockerDistro(const std::wstring& name) {
+    return name.rfind(L"docker-desktop", 0) == 0;
 }
 
 std::vector<std::pair<std::wstring, bool>> WSLBridge::getDistros() {
     std::vector<std::pair<std::wstring, bool>> distros;
-    auto r = RunProcess(SysExe(L"wsl.exe") + L" -l -v", 10000, "", OutEnc::UTF16LE);
-    if (r.output.empty()) return distros;
+    auto r = runWslExe(L"--list --verbose", 10000);
+    if (!r.success()) return distros;
 
     std::wstring line;
     std::wistringstream ss(r.output);
@@ -505,7 +320,7 @@ std::vector<std::pair<std::wstring, bool>> WSLBridge::getDistros() {
         std::wstring name = (end == std::wstring::npos)
             ? line.substr(start) : line.substr(start, end - start);
 
-        if (!name.empty()) distros.push_back({name, isDefault});
+        if (!name.empty() && !isDockerDistro(name)) distros.push_back({name, isDefault});
     }
     return distros;
 }
