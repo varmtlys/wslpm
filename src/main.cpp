@@ -12,10 +12,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     Prefs::load();
     Theme::initProcess();
 
-    // The progress bar; everything else is a standard control
+    // The progress bar and the link; everything else is a standard control
     INITCOMMONCONTROLSEX icc{};
     icc.dwSize = sizeof(icc);
-    icc.dwICC = ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS;
+    icc.dwICC = ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS | ICC_LINK_CLASS;
     InitCommonControlsEx(&icc);
 
     // Register and create main window

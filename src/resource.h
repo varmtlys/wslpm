@@ -2,6 +2,12 @@
 
 #define IDI_APP                  1
 
+// Shown in the settings window and in the properties of the exe: change both for a release
+#define APP_VERSION              "1.1.0"
+#define APP_VERSION_NUM          1,1,0,0
+#define APP_AUTHOR               "Ildar Latypov"
+#define APP_URL                  "https://github.com/varmtlys/wslpm"
+
 // ── Control IDs ──────────────────────────────────────────
 
 #define IDC_LIST                 1001
@@ -50,6 +56,8 @@
 #define IDC_COMBO_LANGUAGE       2202
 #define IDC_LBL_THEME            2203
 #define IDC_COMBO_THEME          2204
+#define IDC_LBL_ABOUT            2205
+#define IDC_LINK_ABOUT           2206
 
 #define IDT_RESCAN               1
 

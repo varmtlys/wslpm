@@ -5,6 +5,32 @@
 1 RT_MANIFEST "app.manifest"
 IDI_APP ICON "app.ico"
 
+1 VERSIONINFO
+FILEVERSION APP_VERSION_NUM
+PRODUCTVERSION APP_VERSION_NUM
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", APP_AUTHOR
+            VALUE "FileDescription", "WSL Partition Manager"
+            VALUE "FileVersion", APP_VERSION
+            VALUE "LegalCopyright", "Copyright (c) 2026 " APP_AUTHOR ", MIT License"
+            VALUE "OriginalFilename", "wslpm.exe"
+            VALUE "ProductName", "WSL Partition Manager"
+            VALUE "ProductVersion", APP_VERSION
+            VALUE "Comments", APP_URL
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+
 IDD_DIALOG_PASSWORD DIALOGEX 0, 0, 240, 66
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Enter Password"
@@ -19,7 +45,7 @@ END
 
 // Texts are set at WM_INITDIALOG from the translation table; the ones here are
 // only what a resource editor shows.
-IDD_DIALOG_SETTINGS DIALOGEX 0, 0, 260, 92
+IDD_DIALOG_SETTINGS DIALOGEX 0, 0, 260, 128
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Settings"
 FONT 9, "MS Shell Dlg", 400, 0, 0x1
@@ -30,7 +56,9 @@ BEGIN
     LTEXT           "Theme", IDC_LBL_THEME, 12, 41, 74, 12
     COMBOBOX        IDC_COMBO_THEME, 90, 38, 158, 100,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    DEFPUSHBUTTON   "Close", IDOK, 198, 68, 50, 16
+    LTEXT           "About", IDC_LBL_ABOUT, 12, 67, 74, 12
+    CONTROL         "", IDC_LINK_ABOUT, "SysLink", WS_TABSTOP, 90, 67, 158, 32
+    DEFPUSHBUTTON   "Close", IDOK, 198, 104, 50, 16
 END
 
 IDD_DIALOG_COMPACT DIALOGEX 0, 0, 340, 145

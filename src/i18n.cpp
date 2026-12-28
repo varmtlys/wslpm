@@ -77,6 +77,7 @@ const wchar_t* const kText[S_COUNT][kLangCount] = {
     {L"System", L"Del sistema", L"Системная", L"跟随系统", L"システムに従う", L"시스템 설정", L"النظام"},
     {L"Dark", L"Oscuro", L"Тёмная", L"深色", L"ダーク", L"어두운", L"داكن"},
     {L"Light", L"Claro", L"Светлая", L"浅色", L"ライト", L"밝은", L"فاتح"},
+    {L"About", L"Acerca de", L"О программе", L"关于", L"バージョン情報", L"정보", L"حول"},
     {L"Close", L"Cerrar", L"Закрыть", L"关闭", L"閉じる", L"닫기", L"إغلاق"},
 
     // ── status line ──

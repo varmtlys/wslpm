@@ -57,7 +57,7 @@ Output: `build\wslpm.exe`
 
 **Compact WSL image** lists the images of all distributions and of Docker. Compaction shuts down WSL entirely, so disconnect your volumes first; if Docker Desktop is running, the app warns that every container will stop.
 
-**Settings** has two pickers, Language and Theme. Both apply the moment they are picked and are remembered.
+**Settings** has two pickers, Language and Theme. Both apply the moment they are picked and are remembered. Below them are the version, the author and a link to this repository.
 
 ## How It Works (Internals)
 

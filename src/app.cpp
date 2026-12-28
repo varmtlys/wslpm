@@ -902,13 +902,31 @@ INT_PTR CALLBACK AppWindow::SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
             SendMessageW(theme, CB_ADDSTRING, 0, (LPARAM)Theme::modeName((size_t)i));
             if (Theme::mode() == Theme::modes()[i]) SendMessageW(theme, CB_SETCURSEL, i, 0);
         }
+        HWND about = GetDlgItem(hDlg, IDC_LINK_ABOUT);
+        SetWindowTextW(about, L"WSL Partition Manager " APP_VERSION L"\n\u00A9 2026 " APP_AUTHOR L", MIT\n<a>" APP_URL L"</a>");
+        LITEM link{};  // the default link blue is hard to read on a dark window
+        link.mask = LIF_ITEMINDEX | LIF_STATE;
+        link.state = link.stateMask = LIS_DEFAULTCOLORS;
+        SendMessageW(about, LM_SETITEM, 0, (LPARAM)&link);
         SendMessageW(hDlg, WM_APP_RETRANSLATE, 0, 0);
         return TRUE;
+    }
+    case WM_NOTIFY: {
+        const auto* n = (NMHDR*)lp;
+        if (n->idFrom == IDC_LINK_ABOUT && (n->code == NM_CLICK || n->code == NM_RETURN)) {
+            // Through Explorer, or the browser would start with administrator rights
+            wchar_t explorer[MAX_PATH];
+            GetWindowsDirectoryW(explorer, MAX_PATH - 20);
+            wcscat_s(explorer, L"\\explorer.exe");
+            ShellExecuteW(nullptr, L"open", explorer, L"" APP_URL, nullptr, SW_SHOWNORMAL);
+        }
+        break;
     }
     case WM_APP_RETRANSLATE:
         SetWindowTextW(hDlg, tr(S_SETTINGS_TITLE));
         SetDlgItemTextW(hDlg, IDC_LBL_LANGUAGE, tr(S_LANGUAGE));
         SetDlgItemTextW(hDlg, IDC_LBL_THEME, tr(S_THEME));
+        SetDlgItemTextW(hDlg, IDC_LBL_ABOUT, tr(S_ABOUT));
         SetDlgItemTextW(hDlg, IDOK, tr(S_CLOSE));
         ThemeDialog(hDlg);
         RedrawWindow(hDlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);

@@ -14,7 +14,7 @@ The interface speaks English, Spanish, Russian, Chinese, Japanese, Korean and Ar
 
 Docker's data image is now in the list of images that can be compacted. If Docker Desktop is running, the app warns that its containers will stop.
 
-The app has its own icon.
+The app has its own icon, and the Settings window shows the version, the author and a link to the repository.
 
 Fixes
 
