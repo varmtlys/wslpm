@@ -63,27 +63,35 @@ static void testParsing() {
     // ── volumes left mounted by an earlier run ──
     MountedVolume v;
     std::wstring base;
-    uint64_t size = 0;
-    assert(parseMountLine(L"/mnt/disk1p2|ext4|ro,relatime|sdf|2097152|2048| LVM:my--vg-root CRYPT:luks-ab-cd", v, base, size));
+    assert(parseMountLine(L"/mnt/disk1p2|ext4|ro,relatime|sdf|2048| LVM:my--vg-root CRYPT:luks-ab-cd", v, base));
     assert(v.mountPoint == L"/mnt/disk1p2" && v.type == L"luks + lvm + ext4" && v.readOnly);
-    assert(base == L"sdf" && size == GB && v.partOffset == 1048576);
+    assert(base == L"sdf" && v.partOffset == 1048576);
     assert(v.closeCmds.size() == 2);                              // the group before its container
     assert(v.closeCmds[0] == L"vgchange -an 'my-vg'" && v.closeCmds[1] == L"cryptsetup luksClose 'luks-ab-cd'");
-    assert(parseMountLine(L"/mnt/x|xfs|rw,relatime|sdf|2097152|0|", v, base, size) && !v.readOnly && v.closeCmds.empty());
-    assert(!parseMountLine(L"", v, base, size) && !parseMountLine(L"/mnt/x|xfs|rw|sdf||0|", v, base, size));
+    assert(parseMountLine(L"/mnt/x|xfs|rw,relatime|sdf|0|", v, base) && !v.readOnly && v.closeCmds.empty());
+    assert(!parseMountLine(L"", v, base) && !parseMountLine(L"/mnt/x|xfs|rw|sdf||", v, base));
 }
 
 int main() {
     testParsing();
 
     // ── i18n ──
-    const wchar_t* const* codes = languageCodes();
-    for (int i = 0; codes[i]; i++) {
-        setLanguage(codes[i]);
-        // A row missing from the table would shift every id after it and leave the
-        // last one empty, so this catches an incomplete table.
-        for (int id = 0; id < S_COUNT; id++) assert(*tr((Str)id) != L'\0');
+    // The number of strings is checked by the compiler; here, that none is empty and that
+    // each takes the same arguments as in English: a mismatch would crash trf().
+    auto arguments = [](const wchar_t* t) {
+        std::wstring found;
+        for (; *t; t++) if (*t == L'%') found += *++t;
+        return found;
+    };
+    std::vector<std::wstring> expected;
+    setLanguage(L"en");
+    for (int id = 0; id < S_COUNT; id++) expected.push_back(arguments(tr((Str)id)));
+    for (size_t i = 1; languageCode(i); i++) {
+        setLanguage(languageCode(i));
+        assert(language() == languageCode(i) && *languageName(i));
+        for (int id = 0; id < S_COUNT; id++) assert(*tr((Str)id) && arguments(tr((Str)id)) == expected[id]);
     }
+    assert(std::wstring(languageCode(0)) == L"auto" && languageCode(20) && !languageCode(21));
     setLanguage(L"en");
     assert(language() == L"en");
     setLanguage(L"nonsense");           // unknown code falls back to the system one

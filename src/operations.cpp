@@ -134,21 +134,20 @@ std::wstring pickDevice(const std::map<std::wstring, uint64_t>& before,
     return sized.size() == 1 ? sized[0] : L"";
 }
 
-bool parseMountLine(const std::wstring& line, MountedVolume& v, std::wstring& base, uint64_t& baseSize) {
-    // mount point|fs|options|disk|disk sectors|first sector|layers, innermost first
+bool parseMountLine(const std::wstring& line, MountedVolume& v, std::wstring& base) {
+    // mount point|fs|options|disk|first sector|layers, innermost first
     auto f = split(line, L'|');
-    if (f.size() < 6 || f[0].empty() || f[3].empty()) return false;
+    if (f.size() < 5 || f[0].empty() || f[3].empty()) return false;
     v.mountPoint = f[0];
     v.type = f[1];
     v.readOnly = f[2] == L"ro" || f[2].rfind(L"ro,", 0) == 0;
     base = f[3];
     try {
-        baseSize = std::stoull(f[4]) * 512;
-        v.partOffset = std::stoull(f[5]) * 512;
+        v.partOffset = std::stoull(f[4]) * 512;
     } catch (...) { return false; }
     v.closeCmds.clear();
-    if (f.size() > 6) {
-        for (auto& layer : split(f[6], L' ')) {
+    if (f.size() > 5) {
+        for (auto& layer : split(f[5], L' ')) {
             const size_t colon = layer.find(L':');
             if (colon == std::wstring::npos) continue;
             const std::wstring kind = layer.substr(0, colon), name = layer.substr(colon + 1);
@@ -186,13 +185,13 @@ std::vector<DiskInfo> Operations::getPhysicalDisks() {
         L"    \"$($_.PartitionNumber)|$($_.Size)|$($_.Offset)|$($_.Type)|$($_.DriveLetter)\""
         L"  }) -join ';'};"
         L"  \"$($d.Number)\t$($d.FriendlyName)\t$($d.Size)\t$($d.BusType)\t"
-        L"$($d.Path)\t$($d.IsSystem)\t$($d.IsBoot)\t$pi\""
+        L"$($d.Path)\t$($d.IsSystem)\t$($d.IsBoot)\t$($d.IsOffline)\t$pi\""
         L"}", 15000);
     if (!r.success()) return disks;
 
     for (auto& line : split(r.output, L'\n')) {
         auto cols = split(trimmed(line), L'\t');
-        if (cols.size() < 7) continue;
+        if (cols.size() < 8) continue;
         DiskInfo d;
         try {
             d.number = std::stoi(cols[0]);
@@ -204,8 +203,9 @@ std::vector<DiskInfo> Operations::getPhysicalDisks() {
         d.instanceId = instanceIdFromPath(cols[4]);
         d.isSystem = cols[5] == L"True";
         d.isBoot = cols[6] == L"True";
-        if (cols.size() > 7) {
-            for (auto& item : split(cols[7], L';')) {
+        d.isOffline = cols[7] == L"True";
+        if (cols.size() > 8) {
+            for (auto& item : split(cols[8], L';')) {
                 auto f = split(item, L'|');
                 if (f.size() < 4) continue;
                 PartitionInfo p;
@@ -243,6 +243,58 @@ std::map<std::wstring, uint64_t> Operations::blockDevices(const std::wstring& di
         if (ss >> name >> sectors) devices[name] = sectors * 512;  // always 512, whatever the disk uses
     }
     return devices;
+}
+
+// Output for fsFromBlkid(). The blkid of busybox does not know LVM, hence the second
+// look at the first sectors.
+static std::wstring probe(const std::wstring& device) {
+    return L"blkid " + device + L" 2>/dev/null; dd if=" + device +
+           L" bs=512 count=4 2>/dev/null | grep -q LABELONE && echo ' TYPE=\"LVM2_member\"'; true";
+}
+
+// Finds the disks an earlier run left attached. WSL takes a disk offline in Windows for
+// as long as it holds it, and Windows then knows little about what is on it: the
+// partitions and their types come from the Linux side.
+void Operations::findAttached(std::vector<DiskInfo>& disks, const std::wstring& distro) {
+    auto candidate = [](const DiskInfo& d) { return d.isOffline && !d.isSystem && !d.isBoot; };
+    if (std::none_of(disks.begin(), disks.end(), candidate)) return;
+    const auto devices = blockDevices(distro);
+    for (auto& d : disks) {
+        if (!candidate(d)) continue;
+        auto known = m_attached.find(d.number);
+        if (known != m_attached.end()) {
+            auto dev = devices.find(known->second);
+            if (dev == devices.end() || !sameSize(dev->second, d.sizeBytes)) { m_attached.erase(known); known = m_attached.end(); }
+        }
+        if (known == m_attached.end()) {
+            const auto twins = std::count_if(disks.begin(), disks.end(), [&](const DiskInfo& o) {
+                return candidate(o) && sameSize(o.sizeBytes, d.sizeBytes);
+            });
+            const std::wstring name = twins == 1 ? pickDevice({}, devices, d.sizeBytes, false) : L"";
+            if (name.empty()) continue;
+            known = m_attached.emplace(d.number, name).first;
+        }
+
+        const std::wstring& base = known->second;
+        auto r = bridge.runWSL(L"for p in /sys/block/" + base + L" /sys/block/" + base + L"/" + base + L"*; do n=${p##*/};"
+                               L" echo \"$(cat $p/partition 2>/dev/null || echo 0) $(cat $p/start 2>/dev/null || echo 0)"
+                               L" $(cat $p/size) $({ " + probe(L"/dev/$n") + L"; } | tr '\\n' ' ')\"; done", distro);
+        const bool ask = d.partitions.empty();
+        for (auto& line : split(r.output, L'\n')) {
+            std::wistringstream ss(line);
+            PartitionInfo p;
+            std::wstring rest;
+            if (!(ss >> p.number >> p.offset >> p.sizeBytes)) continue;
+            std::getline(ss, rest);
+            p.offset *= 512;
+            p.sizeBytes *= 512;
+            p.fs = fsFromBlkid(rest);
+            if (p.number == 0) { d.fs = p.fs; continue; }
+            if (ask) d.partitions.push_back(p);
+            for (auto& w : d.partitions) if (w.offset == p.offset && w.fs.empty()) w.fs = p.fs;
+        }
+        std::sort(d.partitions.begin(), d.partitions.end(), [](const PartitionInfo& a, const PartitionInfo& b) { return a.offset < b.offset; });
+    }
 }
 
 // The disk is always attached bare. Letting wsl.exe mount a partition would mount it
@@ -308,10 +360,7 @@ std::wstring Operations::partitionDevice(const std::wstring& base, uint64_t offs
 // ── Connect ──────────────────────────────────────────────
 
 std::wstring Operations::detectType(const std::wstring& device, const std::wstring& distro) {
-    // busybox blkid does not know LVM, hence the second look at the first sectors
-    auto r = bridge.runWSL(L"blkid " + q(device) + L" 2>/dev/null; dd if=" + q(device) +
-                           L" bs=512 count=4 2>/dev/null | grep -q LABELONE && echo ' TYPE=\"LVM2_member\"'; true", distro);
-    return fsFromBlkid(r.output);
+    return fsFromBlkid(bridge.runWSL(probe(q(device)), distro).output);
 }
 
 bool Operations::ensureTool(const std::wstring& cmd, const std::wstring& package,
@@ -474,16 +523,19 @@ static const wchar_t* const kListMounts = LR"sh(while read -r src mp fs opts res
   done
   start=0; b=${p##*/}
   if [ -f $p/partition ]; then start=$(cat $p/start); b=$(readlink -f $p); b=${b%/*}; b=${b##*/}; fi
-  echo "$mp|$fs|$opts|$b|$(cat /sys/class/block/$b/size)|$start|$layers"
+  echo "$mp|$fs|$opts|$b|$start|$layers"
 done < /proc/mounts)sh";
 
-int Operations::syncMounts(const std::vector<DiskInfo>& disks) {
+int Operations::syncMounts(std::vector<DiskInfo>& disks) {
     std::lock_guard<std::mutex> op(m_opMtx);
     const auto old = mounted();
     std::vector<MountedVolume> now;
     int added = 0;
+    bool looked = false;
     for (auto& distro : bridge.getRunningDistros()) {
         if (WSLBridge::isDockerDistro(distro)) continue;
+        if (!looked) findAttached(disks, distro);  // the devices are the same in all of them
+        looked = true;
         auto r = bridge.runWSL(kListMounts, distro);
         if (!r.success()) {  // no answer is not the same as no mounts
             for (auto& v : old) if (v.distro == distro) now.push_back(v);
@@ -492,25 +544,21 @@ int Operations::syncMounts(const std::vector<DiskInfo>& disks) {
         for (auto& line : split(r.output, L'\n')) {
             MountedVolume v;
             std::wstring base;
-            uint64_t size = 0;
-            if (!parseMountLine(trimmed(line), v, base, size)) continue;
+            if (!parseMountLine(trimmed(line), v, base)) continue;
             v.distro = distro;
             auto known = std::find_if(old.begin(), old.end(), [&](const MountedVolume& o) {
                 return o.distro == distro && o.mountPoint == v.mountPoint;
             });
-            if (known != old.end()) { now.push_back(*known); continue; }
-            // Of the rest, only /mnt can be ours: the others belong to WSL itself
-            if (v.mountPoint.rfind(L"/mnt/", 0) != 0 || v.mountPoint.rfind(L"/mnt/wsl", 0) == 0) continue;
-            const DiskInfo* match = nullptr;
-            int matches = 0;
-            for (auto& d : disks)
-                if (!d.isSystem && !d.isBoot && sameSize(d.sizeBytes, size)) { match = &d; matches++; }
-            if (matches == 1 && base.rfind(L"sd", 0) == 0) {
-                v.diskNumber = match->number;
-                m_attached[match->number] = base;
-            }
+            if (known != old.end() && known->diskNumber >= 0) { now.push_back(*known); continue; }
+            for (auto& [number, device] : m_attached) if (device == base) v.diskNumber = number;
+            // Everything on a disk from Windows counts. Of the rest, only /mnt can be ours:
+            // the others belong to WSL itself.
+            const bool shared = v.mountPoint.rfind(L"/mnt/wsl", 0) == 0;
+            if (v.diskNumber < 0 && (shared || v.mountPoint.rfind(L"/mnt/", 0) != 0)) continue;
+            // What is mounted under /mnt/wsl shows up in every distribution
+            if (shared && std::any_of(now.begin(), now.end(), [&](const MountedVolume& m) { return m.mountPoint == v.mountPoint; })) continue;
             now.push_back(v);
-            added++;
+            if (known == old.end()) added++;
         }
     }
     std::lock_guard<std::mutex> lk(m_mtx);

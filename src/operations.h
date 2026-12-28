@@ -27,6 +27,7 @@ struct DiskInfo {
     std::wstring instanceId;    // device instance, for ejecting
     bool isSystem = false;
     bool isBoot = false;
+    bool isOffline = false;     // also while it is attached to WSL
     std::wstring fs;            // a filesystem or container without a partition table
     std::vector<PartitionInfo> partitions;
 };
@@ -36,7 +37,7 @@ struct MountedVolume {
     std::wstring mountPoint;
     std::wstring type;          // every layer: "luks + lvm + ext4"
     bool readOnly = false;
-    int diskNumber = -1;        // -1: mounted by an earlier run, the disk is not recognised
+    int diskNumber = -1;        // -1: the disk is not recognised
     uint64_t partOffset = 0;    // together with diskNumber: which partition
     std::vector<std::wstring> closeCmds;  // run after umount, innermost layer first
 };
@@ -71,7 +72,7 @@ std::wstring vgFromMapperName(const std::wstring& name);
 std::wstring pickDevice(const std::map<std::wstring, uint64_t>& before,
                         const std::map<std::wstring, uint64_t>& after, uint64_t size, bool justAttached);
 // One line of the script in syncMounts(): fills v and the disk it sits on
-bool parseMountLine(const std::wstring& line, MountedVolume& v, std::wstring& base, uint64_t& baseSize);
+bool parseMountLine(const std::wstring& line, MountedVolume& v, std::wstring& base);
 
 // ── Operations ───────────────────────────────────────────
 
@@ -94,8 +95,9 @@ public:
     bool disconnectAll(std::wstring& msg);
     bool eject(const DiskInfo& disk, std::wstring& msg);
 
-    // Brings the list in line with what is really mounted; returns how many were new
-    int syncMounts(const std::vector<DiskInfo>& disks);
+    // Brings the list in line with what is really mounted; returns how many were new.
+    // Fills in the partitions of attached disks, which Windows does not see.
+    int syncMounts(std::vector<DiskInfo>& disks);
 
     std::vector<WSLImage> getWSLImages();
     bool compact(const WSLImage& img, std::wstring& msg);  // shuts down ALL of WSL
@@ -111,6 +113,7 @@ private:
     std::map<int, std::wstring> m_attached;  // disk number -> name in WSL ("sdf"), under m_opMtx
 
     std::map<std::wstring, uint64_t> blockDevices(const std::wstring& distro);
+    void findAttached(std::vector<DiskInfo>& disks, const std::wstring& distro);
     std::wstring attachDisk(const DiskInfo& disk, const std::wstring& distro, std::wstring& msg);
     bool releaseDisk(int diskNum, std::wstring& msg);
     std::wstring partitionDevice(const std::wstring& base, uint64_t offset, const std::wstring& distro);

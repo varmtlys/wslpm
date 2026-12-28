@@ -467,10 +467,11 @@ void AppWindow::drawRow(DRAWITEMSTRUCT* dis) {
     DeleteObject(line);
 
     int right = rc.right - Theme::MARGIN;
+    const bool wait = m_busy || !m_scanned;
     for (auto& b : rowButtons(r, rc)) {
-        const bool main = b.cmd == CMD_CONNECT && !m_busy;
+        const bool main = b.cmd == CMD_CONNECT && !wait;
         FillRound(dc, b.rc, main ? p.accent : p.button, main ? p.accent : p.border);
-        Text(dc, m_font, m_busy && b.cmd != CMD_OPEN ? p.hint : main ? p.on_accent : p.text, b.text, b.rc, DT_CENTER);
+        Text(dc, m_font, wait && b.cmd != CMD_OPEN ? p.hint : main ? p.on_accent : p.text, b.text, b.rc, DT_CENTER);
         right = min(right, b.rc.left - Theme::MARGIN);
     }
 
@@ -610,7 +611,7 @@ void AppWindow::rowAction(int idx, UINT cmd) {
         return;
     }
     if (cmd == CMD_OPEN) { m_ops.openInExplorer(r.distro, r.mountPoint); return; }
-    if (m_busy) return;
+    if (m_busy || !m_scanned) return;  // not before it is known what is connected already
     if (cmd == CMD_CONNECT) connectRow(r);
     if (cmd == CMD_DISCONNECT)
         runOp(tr(S_STATUS_DISCONNECTING), [this, r](std::wstring& msg) { return m_ops.disconnect(r.distro, r.mountPoint, msg); });
@@ -662,17 +663,20 @@ void AppWindow::scan() {
     m_threads++;
     std::thread([this]() {
         // Disks first: they are what the user is waiting for
-        const auto disks = m_ops.getPhysicalDisks();
+        auto disks = m_ops.getPhysicalDisks();
         PostMessageW(m_hwnd, WM_APP_DISKS_LOADED, 0, (LPARAM)new std::vector<DiskInfo>(disks));
         auto* distros = new std::vector<std::pair<std::wstring, bool>>(m_ops.bridge.getDistros());
         const bool any = !distros->empty();
         PostMessageW(m_hwnd, WM_APP_DISTROS_LOADED, 0, (LPARAM)distros);
-        PostMessageW(m_hwnd, WM_APP_SCAN_DONE, any ? m_ops.syncMounts(disks) : 0, 0);
+        const int restored = any ? m_ops.syncMounts(disks) : 0;
+        PostMessageW(m_hwnd, WM_APP_DISKS_LOADED, 0, (LPARAM)new std::vector<DiskInfo>(std::move(disks)));
+        PostMessageW(m_hwnd, WM_APP_SCAN_DONE, restored, 0);
         m_threads--;
     }).detach();
 }
 
-// Windows sees nothing inside a disk that is attached to WSL: keep what was known before
+// Windows sees nothing inside a disk that is attached to WSL: until syncMounts() has
+// looked there, keep what was known before
 void AppWindow::onDisksLoaded(std::vector<DiskInfo> disks) {
     for (auto& d : disks)
         for (auto& old : m_disks) {
@@ -894,9 +898,9 @@ INT_PTR CALLBACK AppWindow::SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
         SetWindowLongPtrW(hDlg, DWLP_USER, (LONG_PTR)lp);  // owner window
         HWND lang = GetDlgItem(hDlg, IDC_COMBO_LANGUAGE);
         HWND theme = GetDlgItem(hDlg, IDC_COMBO_THEME);
-        for (int i = 0; languageCodes()[i]; i++) {
+        for (int i = 0; languageCode(i); i++) {
             SendMessageW(lang, CB_ADDSTRING, 0, (LPARAM)languageName((size_t)i));
-            if (language() == languageCodes()[i]) SendMessageW(lang, CB_SETCURSEL, i, 0);
+            if (language() == languageCode(i)) SendMessageW(lang, CB_SETCURSEL, i, 0);
         }
         for (int i = 0; Theme::modes()[i]; i++) {
             SendMessageW(theme, CB_ADDSTRING, 0, (LPARAM)Theme::modeName((size_t)i));
@@ -937,7 +941,7 @@ INT_PTR CALLBACK AppWindow::SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
             const int sel = (int)SendMessageW((HWND)lp, CB_GETCURSEL, 0, 0);
             if (sel < 0) return TRUE;
             if (id == IDC_COMBO_LANGUAGE) {
-                setLanguage(languageCodes()[sel]);
+                setLanguage(languageCode(sel));
                 // The picker itself lists the languages in their own names, so only
                 // the labels around it need redoing.
                 SendMessageW(hDlg, WM_APP_RETRANSLATE, 0, 0);

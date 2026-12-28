@@ -44,6 +44,8 @@ CommandResult WSLBridge::runWSL(const std::wstring& s, const std::wstring& distr
         for (auto& [n, b] : fake.devices) out += n + L" " + std::to_wstring(b / 512) + L"\n";
         return res(0, out);
     }
+    if (has(s, L"$p/partition 2>"))  // what is on an attached disk
+        return res(0, L"0 0 16777216 /dev/sdf: PTTYPE=\"gpt\" \n1 34 2014 \n2 2048 16000000 /dev/sdf2: LABEL=\"a b\" TYPE=\"ext4\" \n");
     if (s.rfind(L"for p in /sys/block/", 0) == 0) return res(0, has(s, L"= 2048 ]") ? L"sdf2\n" : L"");
     if (s.rfind(L"blkid ", 0) == 0) return res(0, L"x: TYPE=\"" + fake.types[quoted(s)] + L"\"\n");
     if (s.rfind(L"command -v ", 0) == 0) return res(fake.tools.count(s.substr(11, s.find(L' ', 11) - 11)) ? 0 : 1);
@@ -74,7 +76,7 @@ CommandResult WSLBridge::runWSL(const std::wstring& s, const std::wstring& distr
     if (has(s, L"luksClose") || has(s, L"vgchange -an")) { fake.done.push_back(s); return res(0); }
     if (has(s, L"/proc/mounts")) {
         std::wstring out;
-        for (auto& m : fake.mounts) out += m + L"|ext4|ro,relatime|sdf|16777216|2048|\n";
+        for (auto& m : fake.mounts) out += m + L"|ext4|ro,relatime|" + (m == L"/" || m == L"/mnt/wslg/distro" ? L"sda|0|\n" : L"sdf|2048|\n");
         return res(0, out);
     }
     wprintf(L"unexpected script: %s\n", s.c_str());
@@ -189,14 +191,37 @@ int main() {
         assert(!b.connect() && !fake.did(L"mount -t") && !fake.did(kRelease));
     }
     {   // a rescan keeps what is connected wherever it is, finds leftovers, drops what is gone
-        Bench b; fake.types[L"/dev/sdf2"] = L"ext4"; b.o.mountPoint = L"/data/x";
-        assert(b.connect() && b.ops.syncMounts({b.disk}) == 0 && b.ops.mounted().size() == 1);
+        Bench b; fake.types[L"/dev/sdf2"] = L"ext4"; b.o.mountPoint = L"/data/x"; b.disk.isOffline = true;
+        std::vector<DiskInfo> disks = {b.disk};
+        assert(b.connect() && b.ops.syncMounts(disks) == 0 && b.ops.mounted().size() == 1);
         fake.mounts.insert(L"/mnt/old");
-        assert(b.ops.syncMounts({b.disk}) == 1 && b.ops.mounted().size() == 2 && b.ops.mounted()[1].diskNumber == 1);
+        assert(b.ops.syncMounts(disks) == 1 && b.ops.mounted().size() == 2 && b.ops.mounted()[1].diskNumber == 1);
         fake.mounts.erase(L"/data/x");
-        assert(b.ops.syncMounts({b.disk}) == 0 && b.ops.mounted().size() == 1);
-        DiskInfo twin = b.disk; twin.number = 2; Operations fresh;
-        assert(fresh.syncMounts({b.disk, twin}) == 1 && fresh.mounted()[0].diskNumber == -1);  // no guessing
+        assert(b.ops.syncMounts(disks) == 0 && b.ops.mounted().size() == 1);
+    }
+    {   // the app was restarted: the volume is found again on its disk and partition
+        Bench b; fake.devices[L"sdf"] = 8ull << 30; fake.mounts.insert(L"/mnt/disk1p2"); fake.mounts.insert(L"/media/usb");
+        DiskInfo twin = b.disk; twin.number = 2;                    // the same size, but Windows has it
+        b.disk.isOffline = true;
+        std::vector<DiskInfo> disks = {twin, b.disk};
+        assert(b.ops.syncMounts(disks) == 2 && disks[0].partitions.empty());
+        for (auto& v : b.ops.mounted()) assert(v.diskNumber == 1 && v.partOffset == b.part.offset);
+        assert(disks[1].partitions.size() == 2 && disks[1].partitions[1].fs == L"ext4");
+        assert(disks[1].partitions[1].offset == b.part.offset && disks[1].partitions[1].sizeBytes == 16000000ull * 512);
+        assert(b.disconnect(L"/mnt/disk1p2") && !fake.did(kRelease));  // the other mount still holds the disk
+        assert(b.disconnect(L"/media/usb") && fake.did(kRelease));
+    }
+    {   // partitions Windows does see keep their numbers and only get their types
+        Bench b; fake.devices[L"sdf"] = 8ull << 30; b.disk.isOffline = true; b.part.number = 7; b.disk.partitions = {b.part};
+        std::vector<DiskInfo> disks = {b.disk};
+        assert(b.ops.syncMounts(disks) == 0 && disks[0].partitions.size() == 1);
+        assert(disks[0].partitions[0].number == 7 && disks[0].partitions[0].fs == L"ext4");
+    }
+    {   // two attached disks of one size: shown, but not pinned to either
+        Bench b; fake.devices[L"sdf"] = fake.devices[L"sdg"] = 8ull << 30; fake.mounts.insert(L"/mnt/disk1p2");
+        b.disk.isOffline = true; DiskInfo twin = b.disk; twin.number = 2;
+        std::vector<DiskInfo> disks = {b.disk, twin};
+        assert(b.ops.syncMounts(disks) == 1 && b.ops.mounted()[0].diskNumber == -1);
     }
     {   // the system disk never gets as far as wsl.exe
         Bench b; b.disk.isBoot = true;

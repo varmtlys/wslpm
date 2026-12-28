@@ -15,13 +15,13 @@ A native Win32 utility for mounting Linux volumes (LVM, LUKS, ext4, xfs, btrfs, 
 - **Missing tools** — offers to install `cryptsetup` or `lvm2` when a volume needs them
 - **Honest disconnect** — unmounts, closes LVM and LUKS and gives the disk back to Windows; a volume in use stays connected and says so
 - **Eject** — disconnects everything on a USB disk and ejects it the way Windows does
-- **Live list** — disks appear and disappear as they are plugged in; volumes left connected by an earlier run are picked up again
+- **Live list** — disks appear and disappear as they are plugged in; volumes left connected by an earlier run show up under their disk as connected, with Open and Disconnect
 - **WSL image compaction** — gives unused space in a distribution's image, Docker's data image included, back to Windows, with a progress bar
 - **Auto-UAC** — requests administrator privileges on launch via embedded manifest
 - **Native C++ Win32** — no runtime dependencies
 - **Settings window** — Language and Theme pickers, applied at once and remembered between runs
 - **Themes** — System / Light / Dark in Windows 11 style: dark title bar, dark scrollbars, dark drop-downs and dialogs; System follows the OS light/dark setting live
-- **8 languages** — English, Español, Русский, 中文, 日本語, 한국어, العربية and Auto (follows the Windows UI language); Arabic mirrors the layout
+- **20 languages** — English, Bahasa Indonesia, Čeština, Deutsch, Español, Français, Italiano, Nederlands, Polski, Português, Svenska, Tiếng Việt, Türkçe, Русский, Українська, العربية, हिन्दी, 中文, 日本語, 한국어, plus Auto (follows the Windows UI language); Arabic mirrors the layout
 - **Log** — every WSL/PowerShell command and its output, with a Copy button
 
 ## Build Requirements
@@ -69,7 +69,8 @@ app.cpp / app.h   — The window: the list, the options, dialogs, background sca
 wsl_bridge.cpp/h  — Process spawning (CreateProcess + pipes), WSL/PowerShell communication
 operations.cpp/h  — Disk discovery, connect / disconnect / eject, compaction
 theme.cpp / .h    — Light/dark palettes, dark mode for controls and title bar, layout constants
-i18n.cpp / .h     — One row of translations per user visible string, language selection
+i18n.cpp / .h     — Ids of the user visible strings, list of languages, language selection
+lang/*.h          — The strings, one file per language
 prefs.h           — The stored choices in HKCU\Software\wslpm: language, theme, distribution, Open in Explorer
 resource.h        — Control IDs and custom window messages
 tests/            — Self-checks; the build command is at the top of each file
@@ -118,15 +119,18 @@ Plain NTFS falls back from the `ntfs3` kernel driver to the legacy read-only `nt
 
 After every scan `Operations::syncMounts()` reads `/proc/mounts` in the running distributions, except Docker's own, and follows each block device down through `/sys/block/*/slaves`, so LVM and LUKS layers are known and closed properly.
 
+A disk attached to WSL is offline in Windows, so its partitions may not be listed there. For such disks `findAttached()` finds the device inside WSL by its size, only when that size is unique on both sides, and reads the partitions and file systems from there. Until this first look is done the Connect, Disconnect and Eject buttons stay inactive. A volume whose disk cannot be told for sure is listed under "Connected earlier" and can still be disconnected.
+
 ### Compaction
 
 `fstrim` tells the image which blocks are free, `wsl --shutdown` releases the file, and a `diskpart` script (`attach vdisk readonly` → `compact vdisk` → `detach vdisk`) shrinks it. This works without Hyper-V's `Optimize-VHD`, so it runs on Windows Home. A failed script is followed by another `detach vdisk`, so the image is not left attached to Windows.
 
 ### Theming and language
 
-`theme.cpp` holds one `Palette` per mode plus cached brushes. `i18n.cpp` holds the string table:
-one row per id, one column per language. Both choices live in `HKCU\Software\wslpm`
-(`Theme` = `system`/`dark`/`light`, `Language` = `auto`/`en`/`es`/`ru`/`zh`/`ja`/`ko`/`ar`) and are
+`theme.cpp` holds one `Palette` per mode plus cached brushes. The strings live in `src/lang/`,
+one file per language in the order of the `Str` enum; a missing or extra string does not compile.
+To add a language, add its file and a line in `kLanguages` (`i18n.cpp`). Both choices live in `HKCU\Software\wslpm`
+(`Theme` = `system`/`dark`/`light`, `Language` = `auto` or a code such as `en`, `de`, `ru`) and are
 read in `wWinMain` before the first window exists, because the process app mode has to be set while
 nothing is created yet.
 

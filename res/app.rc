@@ -51,7 +51,7 @@ CAPTION "Settings"
 FONT 9, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     LTEXT           "Language", IDC_LBL_LANGUAGE, 12, 15, 74, 12
-    COMBOBOX        IDC_COMBO_LANGUAGE, 90, 12, 158, 120,
+    COMBOBOX        IDC_COMBO_LANGUAGE, 90, 12, 158, 260,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     LTEXT           "Theme", IDC_LBL_THEME, 12, 41, 74, 12
     COMBOBOX        IDC_COMBO_THEME, 90, 38, 158, 100,

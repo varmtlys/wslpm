@@ -2,7 +2,8 @@
 
 #include <string>
 
-// Every string the user can see. The table lives in i18n.cpp, one row per id.
+// Every string the user can see. Each language has a file of its own in lang/, with one
+// string per id in this order.
 // The command log stays English on purpose: it holds the commands themselves.
 enum Str {
     // window
@@ -45,15 +46,15 @@ enum Str {
     S_COUNT
 };
 
-// Codes: "auto", "en", "es", "ru", "zh", "ja", "ko", "ar". Anything else is English.
-// "auto" follows the Windows UI language.
+// A code from languageCode(). Anything else means "auto": the Windows UI language, or
+// English when there is no translation for it.
 void setLanguage(const std::wstring& code);
 const std::wstring& language();
 const wchar_t* tr(Str id);
 bool rtl();  // true for Arabic, the windows mirror themselves
 
-// The eight codes above, for the language picker.
-const wchar_t* const* languageCodes();  // nullptr terminated
+// For the language picker, "auto" first
+const wchar_t* languageCode(size_t index);  // nullptr past the last one
 const wchar_t* languageName(size_t index);
 
 // tr(id) with printf style arguments filled in.
