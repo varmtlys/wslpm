@@ -18,6 +18,8 @@ A connection wizard for those who do not want to know what a partition is, right
 
 ## Improvements
 
+- **About** has moved out of the settings to a button of its own, marked **!**.
+
 - **Build it yourself** — `build.bat` checks the source code, the C++ compiler and the Windows SDK, and offers to install what is missing from Microsoft. Nothing is downloaded without your yes.
 
 - **Any Visual Studio** from 2019 on works, the Build Tools included, wherever it is installed.

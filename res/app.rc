@@ -46,7 +46,7 @@ END
 
 // Texts are set at WM_INITDIALOG from the translation table; the ones here are
 // only what a resource editor shows.
-IDD_DIALOG_SETTINGS DIALOGEX 0, 0, 260, 128
+IDD_DIALOG_SETTINGS DIALOGEX 0, 0, 260, 90
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Settings"
 FONT 9, "MS Shell Dlg", 400, 0, 0x1
@@ -57,9 +57,17 @@ BEGIN
     LTEXT           "Theme", IDC_LBL_THEME, 12, 41, 74, 12
     COMBOBOX        IDC_COMBO_THEME, 90, 38, 158, 100,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "About", IDC_LBL_ABOUT, 12, 67, 74, 12
-    CONTROL         "", IDC_LINK_ABOUT, "SysLink", WS_TABSTOP, 90, 67, 158, 32
-    DEFPUSHBUTTON   "Close", IDOK, 198, 104, 50, 16
+    DEFPUSHBUTTON   "Close", IDOK, 198, 66, 50, 16
+END
+
+IDD_DIALOG_ABOUT DIALOGEX 0, 0, 220, 78
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "About"
+FONT 9, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    DEFPUSHBUTTON   "Close", IDOK, 158, 54, 50, 16
+    ICON            IDI_APP, -1, 12, 14, 20, 20
+    CONTROL         "", IDC_LINK_ABOUT, "SysLink", WS_TABSTOP, 42, 13, 166, 32
 END
 
 // Placed and sized in code: every step looks different

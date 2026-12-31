@@ -99,7 +99,8 @@ private:
     HWND m_hwnd = nullptr;
     HINSTANCE m_hInst = nullptr;
 
-    HWND m_lblDisks = nullptr, m_btnWizard = nullptr, m_btnRefresh = nullptr, m_btnCompact = nullptr, m_btnSettings = nullptr;
+    HWND m_lblDisks = nullptr, m_btnWizard = nullptr, m_btnRefresh = nullptr, m_btnCompact = nullptr, m_btnSettings = nullptr,
+         m_btnAbout = nullptr, m_tip = nullptr;
     HWND m_list = nullptr;
     HWND m_chkRO = nullptr, m_chkOpen = nullptr, m_btnAdvanced = nullptr;
     HWND m_lblType = nullptr, m_comboType = nullptr, m_lblMP = nullptr, m_editMP = nullptr;

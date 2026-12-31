@@ -18,6 +18,7 @@
 #define IDC_PROGRESS             1053
 #define IDC_BTN_SETTINGS         1054
 #define IDC_BTN_WIZARD           1055
+#define IDC_BTN_ABOUT            1056
 
 // Connect options
 #define IDC_CHECK_READONLY       1035
@@ -58,8 +59,10 @@
 #define IDC_COMBO_LANGUAGE       2202
 #define IDC_LBL_THEME            2203
 #define IDC_COMBO_THEME          2204
-#define IDC_LBL_ABOUT            2205
-#define IDC_LINK_ABOUT           2206
+
+// About dialog
+#define IDD_DIALOG_ABOUT         2210
+#define IDC_LINK_ABOUT           2211
 
 // Wizard
 #define IDD_DIALOG_WIZARD        2300

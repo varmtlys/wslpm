@@ -72,7 +72,7 @@ CMake also builds the tests, which need neither WSL nor a disk: `ctest --test-di
 
 **Compact WSL image** lists the images of all distributions and of Docker. Compaction shuts down WSL entirely, so disconnect your volumes first. An image that WSL keeps sparse gives space back by itself and cannot be compacted. If Docker Desktop is running, the app warns that every container will stop.
 
-**Settings** has two pickers, Language and Theme. Both apply the moment they are picked and are remembered. Below them are the version, the author and a link to this repository.
+**Settings** has two pickers, Language and Theme. Both apply the moment they are picked and are remembered. The **!** button next to it shows the version, the author and a link to this repository.
 
 ### Connection wizard
 
@@ -105,7 +105,7 @@ The last page opens the files and, when you are done, ejects the disk (or discon
 </picture>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/settings-dark.png">
-  <img src="docs/settings-light.png" alt="The settings window: language, theme and about" width="50%" align="top">
+  <img src="docs/settings-light.png" alt="The settings window: language and theme" width="50%" align="top">
 </picture>
 
 ## How It Works (Internals)

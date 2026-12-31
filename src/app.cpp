@@ -10,6 +10,7 @@
 #include <uxtheme.h>
 
 static void ThemeDialog(HWND hDlg);  // defined next to the settings window
+static INT_PTR CALLBACK AboutDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp);
 
 // ── Helpers ──────────────────────────────────────────────
 
@@ -277,6 +278,16 @@ void AppWindow::createControls() {
     m_btnRefresh  = make(L"BUTTON", tr(S_REFRESH), button, IDC_BTN_REFRESH);
     m_btnCompact  = make(L"BUTTON", tr(S_COMPACT_VHDX), button, IDC_BTN_COMPACT);
     m_btnSettings = make(L"BUTTON", tr(S_SETTINGS), button, IDC_BTN_SETTINGS);
+    m_btnAbout    = make(L"BUTTON", tr(S_ABOUT), button, IDC_BTN_ABOUT);
+
+    // The button shows only a mark, so its name comes up under the mouse
+    if (m_tip) DestroyWindow(m_tip);
+    m_tip = CreateWindowExW(WS_EX_TOPMOST | (rtl() ? WS_EX_LAYOUTRTL : 0), TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
+                            0, 0, 0, 0, m_hwnd, nullptr, m_hInst, nullptr);
+    TTTOOLINFOW tool{ sizeof(tool), TTF_IDISHWND | TTF_SUBCLASS, m_hwnd, (UINT_PTR)m_btnAbout };
+    tool.lpszText = (LPWSTR)tr(S_ABOUT);
+    SendMessageW(m_tip, TTM_ADDTOOLW, 0, (LPARAM)&tool);
+    Theme::applyControl(m_tip, false);
 
     m_list = make(L"LISTBOX", L"", LBS_OWNERDRAWVARIABLE | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP,
                   IDC_LIST);
@@ -330,14 +341,14 @@ void AppWindow::layout() {
     // Every control is as wide as its own text, so no translation is clipped
     auto width = [&](HWND c, int extra) { return textWidth(m_font, ControlText(c).c_str()) + extra; };
     auto placeRight = [&](HWND c, int& x, int y, bool show = true) {
-        const int cw = width(c, 28);
+        const int cw = c == m_btnAbout ? BTN_H : width(c, 28);
         x -= cw;
         place(c, x, y, cw, BTN_H, show);
         x -= GAP;
     };
 
     int x = w - MARGIN;
-    for (HWND c : { m_btnSettings, m_btnCompact, m_btnRefresh, m_btnWizard }) placeRight(c, x, pad);
+    for (HWND c : { m_btnAbout, m_btnSettings, m_btnCompact, m_btnRefresh, m_btnWizard }) placeRight(c, x, pad);
     place(m_lblDisks, MARGIN, pad, max(0, x - MARGIN), BTN_H);
 
     int bottom = h - BAR_H;
@@ -442,7 +453,7 @@ HBRUSH AppWindow::onCtlColor(HDC hdc, HWND ctl, UINT msg) {
         return Theme::surfaceBrush();
     }
     const bool band = ctl == m_lblDisks || ctl == m_status || ctl == m_btnWizard || ctl == m_btnRefresh || ctl == m_btnCompact ||
-                      ctl == m_btnSettings || ctl == m_btnLog || ctl == m_btnCopy;
+                      ctl == m_btnSettings || ctl == m_btnAbout || ctl == m_btnLog || ctl == m_btnCopy;
     SetBkColor(hdc, band ? p.toolbar : p.window);
     return band ? Theme::toolbarBrush() : Theme::windowBrush();
 }
@@ -473,7 +484,9 @@ void AppWindow::drawButton(DRAWITEMSTRUCT* dis) {
     const bool off = dis->itemState & ODS_DISABLED, down = dis->itemState & ODS_SELECTED;
     const bool main = dis->hwndItem == m_btnWizard && !off && !down;  // where to start for those who are lost
     FillRound(dis->hDC, dis->rcItem, main ? p.accent : down ? p.button_down : p.button, main ? p.accent : p.border);
-    Text(dis->hDC, m_font, off ? p.hint : main ? p.on_accent : p.text, ControlText(dis->hwndItem), dis->rcItem, DT_CENTER);
+    const bool about = dis->hwndItem == m_btnAbout;
+    Text(dis->hDC, about ? m_fontBold : m_font, off ? p.hint : main ? p.on_accent : p.text,
+         about ? L"!" : ControlText(dis->hwndItem), dis->rcItem, DT_CENTER);
     if ((dis->itemState & ODS_FOCUS) && !(dis->itemState & ODS_NOFOCUSRECT)) {
         RECT fr = dis->rcItem;
         InflateRect(&fr, -3, -3);
@@ -698,6 +711,7 @@ void AppWindow::onCommand(WORD id, WORD code) {
     case IDC_BTN_REFRESH:  scan(); break;
     case IDC_BTN_COMPACT:  compact(); break;
     case IDC_BTN_SETTINGS: showSettings(); break;
+    case IDC_BTN_ABOUT:    OpenDialog(IDD_DIALOG_ABOUT, m_hwnd, AboutDlgProc, 0); break;
     case IDC_BTN_ADVANCED: m_advanced = !m_advanced; layout(); break;
     case IDC_BTN_LOG:      m_logOpen = !m_logOpen; layout(); break;
     case IDC_BTN_COPY_LOG: copyLog(); break;
@@ -981,31 +995,13 @@ INT_PTR CALLBACK AppWindow::SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
             SendMessageW(theme, CB_ADDSTRING, 0, (LPARAM)Theme::modeName((size_t)i));
             if (Theme::mode() == Theme::modes()[i]) SendMessageW(theme, CB_SETCURSEL, i, 0);
         }
-        HWND about = GetDlgItem(hDlg, IDC_LINK_ABOUT);
-        SetWindowTextW(about, (L"WSL Partition Manager " APP_VERSION L"\n" + ltr(L"\u00A9 2026 " APP_AUTHOR L", MIT") + L"\n<a>" APP_URL L"</a>").c_str());
-        LITEM link{};  // the default link blue is hard to read on a dark window
-        link.mask = LIF_ITEMINDEX | LIF_STATE;
-        link.state = link.stateMask = LIS_DEFAULTCOLORS;
-        SendMessageW(about, LM_SETITEM, 0, (LPARAM)&link);
         SendMessageW(hDlg, WM_APP_RETRANSLATE, 0, 0);
         return TRUE;
-    }
-    case WM_NOTIFY: {
-        const auto* n = (NMHDR*)lp;
-        if (n->idFrom == IDC_LINK_ABOUT && (n->code == NM_CLICK || n->code == NM_RETURN)) {
-            // Through Explorer, or the browser would start with administrator rights
-            wchar_t explorer[MAX_PATH];
-            GetWindowsDirectoryW(explorer, MAX_PATH - 20);
-            wcscat_s(explorer, L"\\explorer.exe");
-            ShellExecuteW(nullptr, L"open", explorer, L"" APP_URL, nullptr, SW_SHOWNORMAL);
-        }
-        break;
     }
     case WM_APP_RETRANSLATE:
         SetWindowTextW(hDlg, tr(S_SETTINGS_TITLE));
         SetDlgItemTextW(hDlg, IDC_LBL_LANGUAGE, tr(S_LANGUAGE));
         SetDlgItemTextW(hDlg, IDC_LBL_THEME, tr(S_THEME));
-        SetDlgItemTextW(hDlg, IDC_LBL_ABOUT, tr(S_ABOUT));
         SetDlgItemTextW(hDlg, IDOK, tr(S_CLOSE));
         ThemeDialog(hDlg);
         RedrawWindow(hDlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
@@ -1049,6 +1045,42 @@ INT_PTR CALLBACK AppWindow::SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
 void AppWindow::showSettings() {
     // Opened again when the new language is written in the other direction
     while (OpenDialog(IDD_DIALOG_SETTINGS, m_hwnd, SettingsDlgProc, (LPARAM)m_hwnd) == IDRETRY) {}
+}
+
+// ── About ────────────────────────────────────────────────
+
+static INT_PTR CALLBACK AboutDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_INITDIALOG: {
+        SetWindowTextW(hDlg, tr(S_ABOUT));
+        SetDlgItemTextW(hDlg, IDOK, tr(S_CLOSE));
+        HWND about = GetDlgItem(hDlg, IDC_LINK_ABOUT);
+        SetWindowTextW(about, (L"WSL Partition Manager " APP_VERSION L"\n" + ltr(L"\u00A9 2026 " APP_AUTHOR L", MIT") + L"\n<a>" APP_URL L"</a>").c_str());
+        LITEM link{};  // the default link blue is hard to read on a dark window
+        link.mask = LIF_ITEMINDEX | LIF_STATE;
+        link.state = link.stateMask = LIS_DEFAULTCOLORS;
+        SendMessageW(about, LM_SETITEM, 0, (LPARAM)&link);
+        ThemeDialog(hDlg);
+        return TRUE;
+    }
+    case WM_NOTIFY: {
+        const auto* n = (NMHDR*)lp;
+        if (n->idFrom == IDC_LINK_ABOUT && (n->code == NM_CLICK || n->code == NM_RETURN)) {
+            // Through Explorer, or the browser would start with administrator rights
+            wchar_t explorer[MAX_PATH];
+            GetWindowsDirectoryW(explorer, MAX_PATH - 20);
+            wcscat_s(explorer, L"\\explorer.exe");
+            ShellExecuteW(nullptr, L"open", explorer, L"" APP_URL, nullptr, SW_SHOWNORMAL);
+        }
+        break;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) { EndDialog(hDlg, IDOK); return TRUE; }
+        break;
+    case WM_CTLCOLORDLG: case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN:
+        return (INT_PTR)Theme::dlgCtlColor((HDC)wp, msg);
+    }
+    return FALSE;
 }
 
 // ── Wizard ───────────────────────────────────────────────
