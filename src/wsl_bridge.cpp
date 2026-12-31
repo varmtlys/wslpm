@@ -15,13 +15,8 @@ std::string WSLBridge::WideToUTF8(const std::wstring& w) {
     return s;
 }
 
-std::wstring WSLBridge::UTF8ToWide(const std::string& u) {
-    if (u.empty()) return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, u.c_str(), (int)u.size(), nullptr, 0);
-    std::wstring w(n, 0);
-    MultiByteToWideChar(CP_UTF8, 0, u.c_str(), (int)u.size(), w.data(), n);
-    return w;
-}
+// wsl.exe puts its warnings (about a proxy, for one) next to the output of the command
+WSLBridge::WSLBridge() { SetEnvironmentVariableW(L"WSL_DISABLE_WARNINGS", L"1"); }
 
 std::wstring WSLBridge::SysExe(const std::wstring& relPath) {
     wchar_t dir[MAX_PATH];
@@ -93,8 +88,10 @@ CommandResult WSLBridge::RunProcess(const std::wstring& commandLine,
 
     HANDLE hInR = nullptr, hInW = nullptr;
     if (!stdinData.empty()) {
-        if (!CreatePipe(&hInR, &hInW, &sa, 0)) {
+        // Room for all of it: writing must not wait for a child that does not read
+        if (!CreatePipe(&hInR, &hInW, &sa, (DWORD)stdinData.size())) {
             CloseHandle(hOutR);
+            CloseHandle(hOutW);
             return {-1, L"", L"CreatePipe(In) failed"};
         }
         SetHandleInformation(hInW, HANDLE_FLAG_INHERIT, 0);
@@ -114,7 +111,7 @@ CommandResult WSLBridge::RunProcess(const std::wstring& commandLine,
     log(L"> " + cmd);
 
     BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE,
-                              CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+                              CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi);
     CloseHandle(hOutW);
     if (hInR) CloseHandle(hInR);
 
@@ -124,6 +121,12 @@ CommandResult WSLBridge::RunProcess(const std::wstring& commandLine,
         log(L"! CreateProcess failed");
         return {-1, L"", L"CreateProcess failed"};
     }
+
+    // System32\wsl.exe only starts the real one, which holds the output pipe: stopping
+    // the first process alone would leave the reader below waiting for the second.
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job) AssignProcessToJobObject(job, pi.hProcess);
+    ResumeThread(pi.hThread);
 
     // Write stdin
     if (hInW && !stdinData.empty()) {
@@ -186,14 +189,16 @@ CommandResult WSLBridge::RunProcess(const std::wstring& commandLine,
         }
     });
 
-    DWORD wait = WaitForSingleObject(pi.hProcess, (DWORD)timeoutMs);
-    if (wait == WAIT_TIMEOUT) {
+    const bool timedOut = WaitForSingleObject(pi.hProcess, (DWORD)timeoutMs) == WAIT_TIMEOUT;
+    if (timedOut) {
+        if (job) TerminateJobObject(job, (UINT)-1);
         TerminateProcess(pi.hProcess, (UINT)-1);
         log(L"! Process timed out");
     }
 
     reader.join();
     CloseHandle(hOutR);
+    if (job) CloseHandle(job);
 
     DWORD exitCode = (DWORD)-1;
     GetExitCodeProcess(pi.hProcess, &exitCode);
@@ -203,7 +208,7 @@ CommandResult WSLBridge::RunProcess(const std::wstring& commandLine,
     std::wstring decoded = DecodeBytes(rawOutput, enc);
     if (!decoded.empty() && !stream) log(L"OUT: " + decoded); // streamed output was already logged
     log(L"# Exit code: " + std::to_wstring(exitCode));
-    return {(int)exitCode, decoded, L""};
+    return {(int)exitCode, decoded, L"", timedOut};
 }
 
 void WSLBridge::log(const std::wstring& msg) {
@@ -216,8 +221,10 @@ void WSLBridge::log(const std::wstring& msg) {
 // ── PowerShell ───────────────────────────────────────────
 
 CommandResult WSLBridge::runPowerShell(const std::wstring& script, int timeoutMs) {
-    // Force UTF-8 output; silence progress records (they go to stderr as CLIXML noise)
+    // Force UTF-8 output; silence progress records (they go to stderr as CLIXML noise).
+    // Modules only from the system: those in the user's Documents would run elevated.
     std::wstring fullScript =
+        L"$env:PSModulePath = \"$PSHOME\\Modules\"; "
         L"$ProgressPreference = 'SilentlyContinue'; "
         L"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + script;
     std::wstring b64 = Base64Encode(fullScript.c_str(), fullScript.size() * sizeof(wchar_t));
@@ -274,16 +281,25 @@ CommandResult WSLBridge::runWslExe(const std::wstring& args, int timeoutMs) {
     return RunProcess(SysExe(L"wsl.exe") + L" " + args, timeoutMs, "", OutEnc::UTF16LE);
 }
 
-std::vector<std::wstring> WSLBridge::getRunningDistros() {
-    std::vector<std::wstring> names;
-    auto r = runWslExe(L"--list --running --quiet", 10000);
-    if (!r.success()) return names;  // nothing is running
-    std::wistringstream ss(r.output);
+std::vector<std::pair<std::wstring, bool>> WSLBridge::parseDistros(const std::wstring& out) {
+    // [*] NAME   STATE   VERSION, with a header that names the columns the same way
+    std::vector<std::pair<std::wstring, bool>> distros;
+    std::wistringstream ss(out);
     std::wstring line;
     while (std::getline(ss, line)) {
-        while (!line.empty() && (line.back() == L'\r' || line.back() == L' ')) line.pop_back();
-        if (!line.empty()) names.push_back(line);
+        const bool isDefault = line.rfind(L"*", 0) == 0;
+        std::wistringstream cols(line.substr(isDefault));
+        std::wstring name, word, version;
+        cols >> name;
+        while (cols >> word) version = word;
+        if (version == L"2") distros.push_back({name, isDefault});
     }
+    return distros;
+}
+
+std::vector<std::wstring> WSLBridge::getRunningDistros() {
+    std::vector<std::wstring> names;  // the command fails when nothing is running
+    for (auto& d : parseDistros(runWslExe(L"--list --running --verbose", 10000).output)) names.push_back(d.first);
     return names;
 }
 
@@ -292,35 +308,13 @@ bool WSLBridge::isDockerDistro(const std::wstring& name) {
 }
 
 std::vector<std::pair<std::wstring, bool>> WSLBridge::getDistros() {
-    std::vector<std::pair<std::wstring, bool>> distros;
-    auto r = runWslExe(L"--list --verbose", 10000);
-    if (!r.success()) return distros;
-
-    std::wstring line;
-    std::wistringstream ss(r.output);
-    bool first = true;
-    while (std::getline(ss, line)) {
-        // Clean nulls and \r
-        line.erase(std::remove(line.begin(), line.end(), L'\0'), line.end());
-        while (!line.empty() && (line.back() == L'\r' || line.back() == L' '))
-            line.pop_back();
-        if (line.empty() || first) { first = false; continue; }
-
-        // Format: [ *] NAME   STATE   VERSION
-        bool isDefault = false;
-        if (!line.empty() && line[0] == L'*') {
-            isDefault = true;
-            line = line.substr(1);
-        }
-
-        // Extract name: first non-space token
-        auto start = line.find_first_not_of(L" \t");
-        if (start == std::wstring::npos) continue;
-        auto end = line.find_first_of(L" \t", start);
-        std::wstring name = (end == std::wstring::npos)
-            ? line.substr(start) : line.substr(start, end - start);
-
-        if (!name.empty() && !isDockerDistro(name)) distros.push_back({name, isDefault});
-    }
+    auto distros = parseDistros(runWslExe(L"--list --verbose", 10000).output);
+    distros.erase(std::remove_if(distros.begin(), distros.end(), [](auto& d) { return isDockerDistro(d.first); }), distros.end());
     return distros;
+}
+
+std::wstring WSLBridge::defaultUid(const std::wstring& distro) {
+    const std::wstring out = RunProcess(SysExe(L"wsl.exe") + L" -d \"" + distro + L"\" --exec id -u").output;
+    const std::wstring uid = out.substr(0, out.find_first_not_of(L"0123456789"));
+    return uid;
 }

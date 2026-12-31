@@ -9,6 +9,7 @@ struct CommandResult {
     int exitCode = -1;
     std::wstring output;
     std::wstring error;
+    bool timedOut = false;
     bool success() const { return exitCode == 0; }
 };
 
@@ -19,10 +20,15 @@ enum class OutEnc {
     OEM       // console tools like diskpart (CP866 on Russian Windows)
 };
 
+constexpr int kNoTimeLimit = -1;
+
 class WSLBridge {
 public:
+    WSLBridge();
+
     // streamLog: post each output line to the log window as it arrives
     // (progress of long-running tools; not supported for UTF16LE)
+    // When the time is up, the process is stopped together with everything it started.
     CommandResult RunProcess(const std::wstring& commandLine,
                              int timeoutMs = 30000,
                              const std::string& stdinData = "",
@@ -50,10 +56,13 @@ public:
     // Installed distributions with the default one marked. Docker's own is left out.
     std::vector<std::pair<std::wstring, bool>> getDistros();
     std::vector<std::wstring> getRunningDistros();  // names only, Docker included
+    // The output of `wsl --list --verbose`. WSL 1 is left out: it cannot use disks.
+    static std::vector<std::pair<std::wstring, bool>> parseDistros(const std::wstring& out);
+    // Who Explorer acts as under \\wsl.localhost; empty when that is not known
+    std::wstring defaultUid(const std::wstring& distro);
     static bool isDockerDistro(const std::wstring& name);
 
     static std::string  WideToUTF8(const std::wstring& w);
-    static std::wstring UTF8ToWide(const std::string& u);
 
     // Absolute quoted path to a System32 binary — avoids PATH/CWD hijacking
     static std::wstring SysExe(const std::wstring& relPath);

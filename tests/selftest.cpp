@@ -1,9 +1,10 @@
 // Self-check for the translation table, the theme modes, the stored preferences and
-// the parsing in operations.cpp. Nothing here starts a process.
+// the parsing in operations.cpp, and for starting processes, with cmd.exe in place of WSL.
 // Build & run:
 //   cl /nologo /std:c++17 /utf-8 /EHsc /DUNICODE /D_UNICODE /I src tests\selftest.cpp
 //       src\i18n.cpp src\theme.cpp src\operations.cpp src\wsl_bridge.cpp /Fe:build\selftest.exe
 //       /link user32.lib gdi32.lib uxtheme.lib dwmapi.lib advapi32.lib shell32.lib crypt32.lib cfgmgr32.lib
+#undef NDEBUG  // the checks are asserts, and a release build would drop them
 #include "i18n.h"
 #include "operations.h"
 #include "prefs.h"
@@ -72,8 +73,27 @@ static void testParsing() {
     assert(!parseMountLine(L"", v, base) && !parseMountLine(L"/mnt/x|xfs|rw|sdf||", v, base));
 }
 
+static void testBridge() {
+    const auto d = WSLBridge::parseDistros(L"  NAME              STATE           VERSION\r\n* Alpine            Running         2\r\n"
+                                           L"  Old               Stopped         1\r\n  docker-desktop    Stopped         2\r\n");
+    assert(d.size() == 2 && d[0].first == L"Alpine" && d[0].second);
+    assert(d[1].first == L"docker-desktop" && !d[1].second);
+    assert(WSLBridge::parseDistros(L"There are no running distributions.\r\n").empty());
+
+    // The time limit also stops what the process has started, and holds while it reads nothing
+    WSLBridge b;
+    const ULONGLONG start = GetTickCount64();
+    const auto r = b.RunProcess(WSLBridge::SysExe(L"cmd.exe") + L" /c ping -n 20 127.0.0.1", 1000, std::string(4 << 20, 'x'));
+    assert(r.timedOut && !r.success() && GetTickCount64() - start < 8000);
+    const auto e = b.RunProcess(WSLBridge::SysExe(L"cmd.exe") + L" /c echo %WSL_DISABLE_WARNINGS%& exit 3");
+    assert(e.exitCode == 3 && !e.timedOut && e.output == L"1\r\n");
+    const auto p = b.runPowerShell(L"(Get-Command Get-Disk).Module.ModuleBase; $env:PSModulePath");
+    assert(p.output.find(L"Documents") == std::wstring::npos && p.output.find(L"\\Modules\\Storage") != std::wstring::npos);
+}
+
 int main() {
     testParsing();
+    testBridge();
 
     // ── i18n ──
     // The number of strings is checked by the compiler; here, that none is empty and that

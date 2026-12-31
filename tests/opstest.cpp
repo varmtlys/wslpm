@@ -4,6 +4,7 @@
 //   cl /nologo /std:c++17 /utf-8 /EHsc /DUNICODE /D_UNICODE /I src tests\opstest.cpp
 //       src\operations.cpp src\i18n.cpp /Fe:build\opstest.exe
 //       /link user32.lib advapi32.lib shell32.lib cfgmgr32.lib
+#undef NDEBUG  // the checks are asserts, and a release build would drop them
 #include "i18n.h"
 #include "operations.h"
 
@@ -99,6 +100,8 @@ CommandResult WSLBridge::runWslExe(const std::wstring& args, int) {
 std::vector<std::wstring> WSLBridge::getRunningDistros() {
     return has(fake.running, L"docker") ? std::vector<std::wstring>{L"docker-desktop", L"Debian"} : std::vector<std::wstring>{L"Debian"};
 }
+WSLBridge::WSLBridge() {}
+std::wstring WSLBridge::defaultUid(const std::wstring&) { return L"1000"; }
 bool WSLBridge::isDockerDistro(const std::wstring& n) { return n.rfind(L"docker-desktop", 0) == 0; }
 CommandResult WSLBridge::runPowerShell(const std::wstring&, int) { return res(0); }
 CommandResult WSLBridge::RunProcess(const std::wstring&, int, const std::string&, OutEnc, bool) { assert(false); return res(1); }
