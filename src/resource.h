@@ -3,8 +3,8 @@
 #define IDI_APP                  1
 
 // Shown in the settings window and in the properties of the exe: change both for a release
-#define APP_VERSION              "1.2.0"
-#define APP_VERSION_NUM          1,2,0,0
+#define APP_VERSION              "1.3.0"
+#define APP_VERSION_NUM          1,3,0,0
 #define APP_AUTHOR               "Ildar Latypov"
 #define APP_URL                  "https://github.com/varmtlys/wslpm"
 

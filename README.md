@@ -9,12 +9,14 @@ A native Win32 utility for mounting Linux volumes (LVM, LUKS, ext4, xfs, btrfs, 
 - **One window, one list** — every disk with its volumes underneath, each with its own Connect / Open / Disconnect button
 - **Nothing to configure** — the volume type, the device inside WSL and the mount point are worked out automatically; "More options" is there for when you want to choose yourself
 - **Volume types** — LUKS, LVM, ext4, xfs, btrfs, NTFS (`ntfs3`), exFAT, VFAT, and LUKS and LVM nested in each other
-- **Read only by default** — and really read only: the disk is attached bare, `wsl.exe` never mounts it read-write behind your back
+- **Read only by default** — and really read only: the disk is attached bare, `wsl.exe` never mounts it read-write behind your back, and the journal of ext4, xfs and btrfs is not replayed
 - **LUKS encryption** — password or key file, asked for only when the volume turns out to be encrypted, with another try after a typo
 - **No sudo password** — commands run as root through `wsl -u root`
 - **Missing tools** — offers to install `cryptsetup` or `lvm2` when a volume needs them
 - **Honest disconnect** — unmounts, closes LVM and LUKS and gives the disk back to Windows; a volume in use stays connected and says so
 - **Eject** — disconnects everything on a USB disk and ejects it the way Windows does
+- **Volume labels** — the name given to an ext4, xfs, btrfs or LUKS2 volume is shown in the list
+- **Asks before it matters** — a disk with drive letters leaves Windows only after a confirmation, a folder with files in it is not mounted over, and Windows waits with a shutdown while a volume is connected for writing
 - **Live list** — disks appear and disappear as they are plugged in; volumes left connected by an earlier run show up under their disk as connected, with Open and Disconnect
 - **WSL image compaction** — gives unused space in a distribution's image, Docker's data image included, back to Windows, with a progress bar
 - **Auto-UAC** — requests administrator privileges on launch via embedded manifest
@@ -37,7 +39,9 @@ build.bat
 cmake -B build && cmake --build build
 ```
 
-Output: `build\wslpm.exe`
+Output: `build\wslpm.exe` (`build\Debug\wslpm.exe` or `build\Release\wslpm.exe` with CMake)
+
+CMake also builds the tests, which need neither WSL nor a disk: `ctest --test-dir build -C Debug`.
 
 ## How to Use
 
@@ -45,21 +49,23 @@ Output: `build\wslpm.exe`
 
 2. **Plug in the disk.** It shows up in the list with its volumes. The system disk is hidden, and service partitions are folded behind a line you can click.
 
-3. **Press Connect** next to the volume. If it is encrypted, enter the password or pick a key file. The volume is mounted at `/mnt/disk<N>p<P>` and opens in Explorer.
+3. **Press Connect** next to the volume. If it is encrypted, enter the password (**Show password** makes it readable) or pick a key file. If Windows uses the disk too, the app names the drive letters that will be gone until you disconnect, and asks first: a disk goes to WSL as a whole. The volume is mounted at `/mnt/disk<N>p<P>` and opens in Explorer.
 
 4. **Press Disconnect** when done, or **Eject** next to a USB disk to disconnect everything on it and unplug it safely.
 
-**Read only** is on by default; clear it before connecting if you need to write. **Open in Explorer** is remembered between runs.
+**Read only** is on by default; clear it before connecting if you need to write. A disk that was not unmounted cleanly may lack its latest changes when read this way, because they are still in the journal; connecting it for writing brings them in. **Open in Explorer** is remembered between runs.
 
-**More options** lets you force the volume type, choose another mount point (an absolute path without spaces or quotes; both apply to the next volume only) and pick the distribution (remembered).
+**More options** lets you force the volume type, choose another mount point (an absolute path without spaces or quotes, to a new or empty folder; both apply to the next volume only) and pick the distribution (remembered).
 
 **Keyboard:** arrows move through the list, Enter presses the main button of a row, Delete disconnects or ejects, F5 refreshes, Tab moves between the controls.
 
-**Compact WSL image** lists the images of all distributions and of Docker. Compaction shuts down WSL entirely, so disconnect your volumes first; if Docker Desktop is running, the app warns that every container will stop.
+**Compact WSL image** lists the images of all distributions and of Docker. Compaction shuts down WSL entirely, so disconnect your volumes first. An image that WSL keeps sparse gives space back by itself and cannot be compacted. If Docker Desktop is running, the app warns that every container will stop.
 
 **Settings** has two pickers, Language and Theme. Both apply the moment they are picked and are remembered. Below them are the version, the author and a link to this repository.
 
 ## How It Works (Internals)
+
+The app runs in one copy: starting it again brings the open window to the front.
 
 ### Architecture
 
@@ -73,7 +79,7 @@ i18n.cpp / .h     — Ids of the user visible strings, list of languages, langua
 lang/*.h          — The strings, one file per language
 prefs.h           — The stored choices in HKCU\Software\wslpm: language, theme, distribution, Open in Explorer
 resource.h        — Control IDs and custom window messages
-tests/            — Self-checks; the build command is at the top of each file
+tests/            — Self-checks, run by ctest and on GitHub; opstest works against a pretend WSL
 ```
 
 ### Disk Discovery
@@ -84,7 +90,7 @@ tests/            — Self-checks; the build command is at the top of each file
 Get-Disk | ForEach-Object { ... Get-Partition ... }
 ```
 
-Output is parsed tab-delimited: number, model, size, bus type, device path, system/boot flags and the partitions with their offsets. The first sectors of every partition are then read directly to tell what is on it, so the type shows before anything is connected.
+Output is parsed tab-delimited: number, model, size, bus type, device path, system/boot flags and the partitions with their offsets. The first sectors of every partition are then read directly to tell what is on it, so the type and the label show before anything is connected. If Windows does not answer, the last list stays and the status line says so.
 
 ### WSL Communication
 
@@ -95,17 +101,22 @@ Output is parsed tab-delimited: number, model, size, bus type, device path, syst
 - **PowerShell** — base64-encoded script, output decoded as UTF-8
 - **`diskpart`** — output decoded with the console OEM codepage; its percentages drive the progress bar
 
-All system binaries are launched by absolute `System32` path (`SysExe()`) rather than by bare name, to avoid PATH/CWD hijacking under elevation. Paths and device names are single-quoted for the shell; the distribution name is quoted for `wsl.exe`.
+All system binaries are launched by absolute `System32` path (`SysExe()`) rather than by bare name, to avoid PATH/CWD hijacking under elevation. For the same reason libraries are loaded from `System32` only (`/DEPENDENTLOADFLAG:0x800`), PowerShell gets its own module folder only, and the `diskpart` script is held open and read back before it runs. Paths and device names are single-quoted for the shell; the distribution name is quoted for `wsl.exe`.
+
+Every command runs in a job object with a time limit, so a hung one is ended together with its children. `diskpart` has no limit: a large image may take hours. `WSL_DISABLE_WARNINGS=1` keeps the notices of `wsl.exe` out of the output.
 
 ### Connecting
 
 1. **Attach**: `wsl.exe --mount \\.\PHYSICALDRIVE<N> --bare`
 2. **Find the device**: the disk in `/sys/block` that was not there before, checked by size. If two disks fit equally well, the app refuses instead of guessing.
 3. **Find the partition** by its offset, which is the same for Windows and Linux; the numbering is not.
-4. **Detect the type** with `blkid`, then mount, or open the container and repeat with what is inside:
+4. **Detect the type** with `blkid`, and open a container and repeat with what is inside:
    - LUKS: `cryptsetup luksOpen <dev> luks-<uuid>`
    - LVM: `vgchange -ay <VG>`, then every logical volume except swap
-5. **Keep alive**: a tiny `sh` loop runs in the distribution until the volume is unmounted, because WSL may stop a distribution nothing runs in.
+5. **Mount** with options that fit the file system:
+   - read only: `ro,noload` for ext4, `ro,norecovery` for xfs, `ro,rescue=nologreplay` for btrfs, because a plain `ro` still replays the journal, and that writes to the disk
+   - NTFS, exFAT and VFAT: `uid=` of the default user of the distribution, which is who Explorer comes as
+6. **Keep alive**: a tiny `sh` loop runs in the distribution until the volume is unmounted, because WSL may stop a distribution nothing runs in.
 
 If any step fails, everything opened so far is closed again and the disk goes back to Windows.
 
@@ -113,15 +124,17 @@ Plain NTFS falls back from the `ntfs3` kernel driver to the legacy read-only `nt
 
 ### Disconnecting
 
-`umount`, then `vgchange -an`, `cryptsetup luksClose` and `wsl.exe --unmount`, each only when no other connected volume needs it. A lazy `umount -l` is never used: it reports success while data is still being written. If the volume is busy, Explorer windows showing it are closed and the unmount is tried again; after that the user is told that the volume is still in use. USB disks are ejected with `CM_Request_Device_Eject`.
+`umount`, then `vgchange -an`, `cryptsetup luksClose` and `wsl.exe --unmount`, each only when no other connected volume needs it. A lazy `umount -l` is never used: it reports success while data is still being written. If the volume is busy, Explorer windows showing it are closed and the unmount is tried again; after that the user is told that the volume is still in use. The folder made for the volume under `/mnt` is removed if it is empty. USB disks are ejected with `CM_Request_Device_Eject`.
 
 ### Volumes from an earlier run
 
 After every scan `Operations::syncMounts()` reads `/proc/mounts` in the running distributions, except Docker's own, and follows each block device down through `/sys/block/*/slaves`, so LVM and LUKS layers are known and closed properly.
 
-A disk attached to WSL is offline in Windows, so its partitions may not be listed there. For such disks `findAttached()` finds the device inside WSL by its size, only when that size is unique on both sides, and reads the partitions and file systems from there. Until this first look is done the Connect, Disconnect and Eject buttons stay inactive. A volume whose disk cannot be told for sure is listed under "Connected earlier" and can still be disconnected.
+A disk attached to WSL is offline in Windows, so its partitions may not be listed there. For such disks `findAttached()` finds the device inside WSL by its size, only when that size is unique on both sides, and reads the partitions and file systems from there. Until this first look is done the Connect, Disconnect and Eject buttons stay inactive. A volume whose disk cannot be told for sure is listed under "Connected earlier" and can still be disconnected. A disk that was pulled out while connected leaves its volumes there too; the next disk that gets its number is recognized as another one by its device path.
 
 ### Compaction
+
+The connected volumes are looked up again first, so that WSL is not shut down under one connected by hand, and a sparse image is refused before anything is stopped.
 
 `fstrim` tells the image which blocks are free, `wsl --shutdown` releases the file, and a `diskpart` script (`attach vdisk readonly` → `compact vdisk` → `detach vdisk`) shrinks it. This works without Hyper-V's `Optimize-VHD`, so it runs on Windows Home. A failed script is followed by another `detach vdisk`, so the image is not left attached to Windows.
 
@@ -157,10 +170,11 @@ Scans and operations run on detached `std::thread`s and report back with window 
 - Questions from a worker (password, confirmation) are sent with `SendMessage`, so the worker waits for the answer
 - `Operations` guards the list of mounts with a mutex and hands out copies; everything in the window belongs to the UI thread
 - Closing waits for a running operation instead of cutting it off, and for a scan out of sight
+- `WM_QUERYENDSESSION` is refused with a reason while an operation runs or a volume is connected for writing, so Windows asks before it shuts down
 
 ### Password Security
 
-- Passwords are collected via a modal dialog with `ES_PASSWORD` style (masked input), key files are read in the app
+- Passwords are collected via a modal dialog with `ES_PASSWORD` style (masked until "Show password" is checked), key files are read in the app
 - They reach `cryptsetup` through stdin only, never a command line or the log, and are not stored anywhere
 
 ## Requirements for Target System
