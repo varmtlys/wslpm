@@ -4,6 +4,13 @@
 
 A native Win32 utility for mounting Linux volumes (LVM, LUKS, ext4, xfs, btrfs, NTFS, VFAT) via WSL2 on Windows 11.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/main-dark.png">
+    <img src="docs/main-light.png" alt="The list of disks with their volumes: an encrypted partition is connected, the others have a Connect button" width="846">
+  </picture>
+</p>
+
 ## Features
 
 - **One window, one list** — every disk with its volumes underneath, each with its own Connect / Open / Disconnect button
@@ -62,6 +69,17 @@ CMake also builds the tests, which need neither WSL nor a disk: `ctest --test-di
 **Compact WSL image** lists the images of all distributions and of Docker. Compaction shuts down WSL entirely, so disconnect your volumes first. An image that WSL keeps sparse gives space back by itself and cannot be compacted. If Docker Desktop is running, the app warns that every container will stop.
 
 **Settings** has two pickers, Language and Theme. Both apply the moment they are picked and are remembered. Below them are the version, the author and a link to this repository.
+
+### Password and settings
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/password-dark.png">
+  <img src="docs/password-light.png" alt="The LUKS password dialog with Show password and Key file" width="46%" align="top">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/settings-dark.png">
+  <img src="docs/settings-light.png" alt="The settings window: language, theme and about" width="50%" align="top">
+</picture>
 
 ## How It Works (Internals)
 
