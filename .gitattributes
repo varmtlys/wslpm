@@ -1,0 +1,2 @@
+# cmd.exe can lose its way in a script without CRLF, and a ZIP from GitHub has none otherwise
+*.bat text eol=crlf
