@@ -34,6 +34,25 @@ const wchar_t* const kTr[] = {
     L"otomatik",
     L"Dağıtım:",
 
+    // connection wizard
+    L"Bağlantı sihirbazı",
+    L"Adım %d / 3",
+    L"Hangi diski açmak istiyorsunuz?",
+    L"Diskiniz listede yok mu? Takın, burada kendiliğinden görünecektir.",
+    L"Dosyalarınız hangi bölümde?",
+    L"Emin değilseniz seçili olanı değiştirmeyin.",
+    L"Dosyalarla ne yapmak istiyorsunuz?",
+    L"Görüntülemek ve kopyalamak",
+    L"Güvenli: diskte hiçbir şey değişmez",
+    L"Görüntülemek, kopyalamak ve değiştirmek",
+    L"Bu diske dosya kaydetmeniz veya dosya silmeniz gerekiyorsa",
+    L"Bu birkaç dakika sürebilir. Bölüm şifreliyse parolası sorulur.",
+    L"Tamam, dosyalarınız hazır",
+    L"Dosyaları görmek için \"%s\" düğmesine basın.",
+    L"İşiniz bitince buraya dönüp \"%s\" düğmesine basın. Diski ancak bundan sonra çıkarın.",
+    L"İleri",
+    L"Geri",
+
     // settings window
     L"wslpm ayarları",
     L"Dil",

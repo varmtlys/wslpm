@@ -34,6 +34,25 @@ const wchar_t* const kVi[] = {
     L"tự động",
     L"Bản phân phối:",
 
+    // connection wizard
+    L"Trợ giúp kết nối",
+    L"Bước %d / 3",
+    L"Bạn muốn mở ổ đĩa nào?",
+    L"Ổ đĩa của bạn không có trong danh sách? Hãy cắm vào, nó sẽ tự hiện ở đây.",
+    L"Tệp của bạn nằm ở phân vùng nào?",
+    L"Nếu không chắc, hãy giữ nguyên mục đã chọn.",
+    L"Bạn muốn làm gì với các tệp?",
+    L"Xem và sao chép",
+    L"An toàn: không có gì thay đổi trên ổ đĩa",
+    L"Xem, sao chép và thay đổi",
+    L"Khi bạn cần lưu tệp vào ổ đĩa này hoặc xóa bớt",
+    L"Việc này có thể mất vài phút. Nếu phân vùng đã mã hóa, bạn sẽ được hỏi mật khẩu.",
+    L"Xong, các tệp đã sẵn sàng",
+    L"Nhấn \"%s\" để xem các tệp.",
+    L"Khi dùng xong, hãy quay lại đây và nhấn \"%s\". Chỉ rút ổ đĩa sau khi làm việc đó.",
+    L"Tiếp",
+    L"Quay lại",
+
     // settings window
     L"Cài đặt wslpm",
     L"Ngôn ngữ",

@@ -88,7 +88,13 @@ const std::wstring& language() { return g_code; }
 
 const wchar_t* tr(Str id) { return id >= 0 && id < S_COUNT ? g_lang->text[id] : L""; }
 
-bool rtl() { return g_lang->windowsId == LANG_ARABIC; }
+bool rtl() {
+    DWORD layout = 0;
+    GetLocaleInfoEx(g_lang->code, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER, (LPWSTR)&layout, sizeof(layout) / sizeof(wchar_t));
+    return layout == 1;
+}
+
+std::wstring ltr(const std::wstring& s) { return rtl() ? L"\u200E" + s + L"\u200E" : s; }
 
 const wchar_t* languageCode(size_t index) {
     if (index == 0) return L"auto";
@@ -101,15 +107,17 @@ const wchar_t* languageName(size_t index) {
 }
 
 std::wstring trf(Str id, ...) {
-    const wchar_t* fmt = tr(id);
+    std::wstring fmt = tr(id);
+    if (rtl())
+        for (size_t at = 0; (at = fmt.find(L"%s", at)) != std::wstring::npos; at += 4) fmt.replace(at, 2, ltr(L"%s"));
     va_list ap;
     va_start(ap, id);
-    const int n = _vscwprintf(fmt, ap);
+    const int n = _vscwprintf(fmt.c_str(), ap);
     va_end(ap);
     if (n < 0) return fmt;
     std::vector<wchar_t> buf((size_t)n + 1);
     va_start(ap, id);
-    vswprintf_s(buf.data(), buf.size(), fmt, ap);
+    vswprintf_s(buf.data(), buf.size(), fmt.c_str(), ap);
     va_end(ap);
     return buf.data();
 }

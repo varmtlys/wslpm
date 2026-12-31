@@ -34,6 +34,25 @@ const wchar_t* const kCs[] = {
     L"automaticky",
     L"Distribuce:",
 
+    // connection wizard
+    L"Průvodce připojením",
+    L"Krok %d ze 3",
+    L"Který disk chcete otevřít?",
+    L"Není váš disk v seznamu? Zapojte ho a sám se zde objeví.",
+    L"Na kterém oddílu jsou vaše soubory?",
+    L"Pokud si nejste jistí, nechte to, co je už vybrané.",
+    L"Co chcete se soubory dělat?",
+    L"Prohlížet a kopírovat",
+    L"Bezpečné: na disku se nic nezmění",
+    L"Prohlížet, kopírovat a měnit",
+    L"Pokud potřebujete na tento disk něco uložit nebo z něj smazat",
+    L"Může to trvat několik minut. Pokud je oddíl zašifrovaný, zeptáme se na heslo.",
+    L"Hotovo, soubory jsou připravené",
+    L"Kliknutím na „%s“ zobrazíte soubory.",
+    L"Až skončíte, vraťte se sem a klikněte na „%s“. Teprve potom disk odpojte.",
+    L"Další",
+    L"Zpět",
+
     // settings window
     L"Nastavení wslpm",
     L"Jazyk",

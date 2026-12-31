@@ -34,6 +34,25 @@ const wchar_t* const kPl[] = {
     L"automatycznie",
     L"Dystrybucja:",
 
+    // connection wizard
+    L"Kreator podłączania",
+    L"Krok %d z 3",
+    L"Który dysk chcesz otworzyć?",
+    L"Nie ma Twojego dysku na liście? Podłącz go, a sam się tutaj pojawi.",
+    L"Na której partycji są Twoje pliki?",
+    L"Jeśli nie masz pewności, zostaw to, co jest już zaznaczone.",
+    L"Co chcesz robić z plikami?",
+    L"Przeglądać i kopiować",
+    L"Bezpiecznie: na dysku nic się nie zmieni",
+    L"Przeglądać, kopiować i zmieniać",
+    L"Jeśli chcesz zapisać pliki na tym dysku lub coś usunąć",
+    L"To może potrwać kilka minut. Jeśli partycja jest zaszyfrowana, pojawi się pytanie o hasło.",
+    L"Gotowe, pliki są dostępne",
+    L"Kliknij „%s”, aby zobaczyć pliki.",
+    L"Gdy skończysz, wróć tutaj i kliknij „%s”. Dopiero potem odłącz dysk.",
+    L"Dalej",
+    L"Wstecz",
+
     // settings window
     L"Ustawienia wslpm",
     L"Język",

@@ -34,6 +34,25 @@ const wchar_t* const kNl[] = {
     L"automatisch",
     L"Distributie:",
 
+    // connection wizard
+    L"Verbindingswizard",
+    L"Stap %d van 3",
+    L"Welke schijf wilt u openen?",
+    L"Staat uw schijf niet in de lijst? Sluit hem aan en hij verschijnt hier vanzelf.",
+    L"Op welke partitie staan uw bestanden?",
+    L"Laat bij twijfel staan wat al is geselecteerd.",
+    L"Wat wilt u met de bestanden doen?",
+    L"Bekijken en kopiëren",
+    L"Veilig: er verandert niets op de schijf",
+    L"Bekijken, kopiëren en wijzigen",
+    L"Als u bestanden op deze schijf wilt opslaan of verwijderen",
+    L"Dit kan een paar minuten duren. Als de partitie versleuteld is, wordt het wachtwoord gevraagd.",
+    L"Klaar, uw bestanden zijn beschikbaar",
+    L"Klik op \"%s\" om de bestanden te zien.",
+    L"Kom hier terug als u klaar bent en klik op \"%s\". Trek de schijf pas daarna los.",
+    L"Volgende",
+    L"Vorige",
+
     // settings window
     L"wslpm-instellingen",
     L"Taal",

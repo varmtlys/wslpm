@@ -34,6 +34,25 @@ const wchar_t* const kEn[] = {
     L"automatic",
     L"Distribution:",
 
+    // connection wizard
+    L"Connection wizard",
+    L"Step %d of 3",
+    L"Which disk do you want to open?",
+    L"Is your disk not in the list? Plug it in and it will show up here by itself.",
+    L"Which partition has your files?",
+    L"If you are not sure, keep the selected one.",
+    L"What do you want to do with the files?",
+    L"View and copy",
+    L"Safe: nothing on the disk changes",
+    L"View, copy and change",
+    L"If you need to save files to this disk or delete some",
+    L"This can take a few minutes. If the partition is encrypted, you will be asked for its password.",
+    L"Done, your files are ready",
+    L"Press \"%s\" to see the files.",
+    L"When you have finished, come back here and press \"%s\". Unplug the disk only after that.",
+    L"Next",
+    L"Back",
+
     // settings window
     L"wslpm settings",
     L"Language",

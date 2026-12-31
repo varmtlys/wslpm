@@ -34,6 +34,25 @@ const wchar_t* const kPt[] = {
     L"automático",
     L"Distribuição:",
 
+    // connection wizard
+    L"Assistente de conexão",
+    L"Etapa %d de 3",
+    L"Qual disco você quer abrir?",
+    L"Seu disco não está na lista? Conecte-o e ele aparecerá aqui sozinho.",
+    L"Em qual partição estão os seus arquivos?",
+    L"Em caso de dúvida, mantenha o que já está selecionado.",
+    L"O que você quer fazer com os arquivos?",
+    L"Ver e copiar",
+    L"Seguro: nada muda no disco",
+    L"Ver, copiar e alterar",
+    L"Se você precisa salvar arquivos neste disco ou excluir alguns",
+    L"Isso pode levar alguns minutos. Se a partição for criptografada, a senha será pedida.",
+    L"Pronto, seus arquivos estão disponíveis",
+    L"Clique em \"%s\" para ver os arquivos.",
+    L"Quando terminar, volte aqui e clique em \"%s\". Só depois disso remova o disco.",
+    L"Avançar",
+    L"Voltar",
+
     // settings window
     L"Configurações do wslpm",
     L"Idioma",

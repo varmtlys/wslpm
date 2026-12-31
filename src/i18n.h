@@ -18,6 +18,11 @@ enum Str {
     S_READ_ONLY, S_OPEN_AFTER, S_ADVANCED, S_VOLUME_TYPE, S_TYPE_AUTO, S_MOUNT_POINT, S_MP_AUTO,
     S_DISTRIBUTION,
 
+    // connection wizard
+    S_WIZARD, S_WIZ_STEP, S_WIZ_DISK, S_WIZ_DISK_TEXT, S_WIZ_VOLUME, S_WIZ_UNSURE, S_WIZ_ACCESS,
+    S_WIZ_READ, S_WIZ_READ_TEXT, S_WIZ_WRITE, S_WIZ_WRITE_TEXT, S_WIZ_WAIT, S_WIZ_DONE,
+    S_WIZ_DONE_OPEN, S_WIZ_DONE_EJECT, S_WIZ_NEXT, S_WIZ_BACK,
+
     // settings window
     S_SETTINGS_TITLE, S_LANGUAGE, S_THEME, S_THEME_SYSTEM, S_THEME_DARK, S_THEME_LIGHT,
     S_ABOUT, S_CLOSE,
@@ -54,7 +59,10 @@ enum Str {
 void setLanguage(const std::wstring& code);
 const std::wstring& language();
 const wchar_t* tr(Str id);
-bool rtl();  // true for Arabic, the windows mirror themselves
+bool rtl();  // the language is written from right to left, the windows mirror themselves
+
+// Keeps names, sizes and paths together inside a text that is read from right to left
+std::wstring ltr(const std::wstring& s);
 
 // For the language picker, "auto" first
 const wchar_t* languageCode(size_t index);  // nullptr past the last one

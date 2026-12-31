@@ -34,6 +34,25 @@ const wchar_t* const kSv[] = {
     L"automatisk",
     L"Distribution:",
 
+    // connection wizard
+    L"Anslutningsguide",
+    L"Steg %d av 3",
+    L"Vilken disk vill du öppna?",
+    L"Finns din disk inte i listan? Koppla in den så visas den här av sig själv.",
+    L"På vilken partition finns dina filer?",
+    L"Om du är osäker, behåll det som redan är valt.",
+    L"Vad vill du göra med filerna?",
+    L"Visa och kopiera",
+    L"Säkert: inget ändras på disken",
+    L"Visa, kopiera och ändra",
+    L"Om du behöver spara filer på disken eller ta bort några",
+    L"Det kan ta några minuter. Om partitionen är krypterad efterfrågas lösenordet.",
+    L"Klart, dina filer är tillgängliga",
+    L"Tryck på \"%s\" för att se filerna.",
+    L"När du är klar, kom tillbaka hit och tryck på \"%s\". Dra ur disken först därefter.",
+    L"Nästa",
+    L"Tillbaka",
+
     // settings window
     L"wslpm-inställningar",
     L"Språk",

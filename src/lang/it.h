@@ -34,6 +34,25 @@ const wchar_t* const kIt[] = {
     L"automatico",
     L"Distribuzione:",
 
+    // connection wizard
+    L"Connessione guidata",
+    L"Passaggio %d di 3",
+    L"Quale disco vuoi aprire?",
+    L"Il tuo disco non è nell'elenco? Collegalo e apparirà qui da solo.",
+    L"In quale partizione sono i tuoi file?",
+    L"In caso di dubbio, lascia ciò che è già selezionato.",
+    L"Che cosa vuoi fare con i file?",
+    L"Vedere e copiare",
+    L"Sicuro: sul disco non cambia nulla",
+    L"Vedere, copiare e modificare",
+    L"Se devi salvare file su questo disco o eliminarne alcuni",
+    L"Può richiedere alcuni minuti. Se la partizione è cifrata, verrà chiesta la password.",
+    L"Fatto, i tuoi file sono pronti",
+    L"Premi \"%s\" per vedere i file.",
+    L"Quando hai finito, torna qui e premi \"%s\". Scollega il disco solo dopo.",
+    L"Avanti",
+    L"Indietro",
+
     // settings window
     L"Impostazioni di wslpm",
     L"Lingua",

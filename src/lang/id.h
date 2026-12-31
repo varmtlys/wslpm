@@ -34,6 +34,25 @@ const wchar_t* const kId[] = {
     L"otomatis",
     L"Distribusi:",
 
+    // connection wizard
+    L"Panduan koneksi",
+    L"Langkah %d dari 3",
+    L"Disk mana yang ingin Anda buka?",
+    L"Disk Anda tidak ada di daftar? Colokkan dan disk akan muncul di sini dengan sendirinya.",
+    L"Di partisi mana file Anda berada?",
+    L"Jika tidak yakin, biarkan yang sudah dipilih.",
+    L"Apa yang ingin Anda lakukan dengan file?",
+    L"Melihat dan menyalin",
+    L"Aman: tidak ada yang berubah di disk",
+    L"Melihat, menyalin, dan mengubah",
+    L"Jika Anda perlu menyimpan atau menghapus file di disk ini",
+    L"Ini bisa memakan waktu beberapa menit. Jika partisi terenkripsi, kata sandi akan diminta.",
+    L"Selesai, file Anda siap",
+    L"Tekan \"%s\" untuk melihat file.",
+    L"Setelah selesai, kembali ke sini dan tekan \"%s\". Cabut disk hanya setelah itu.",
+    L"Lanjut",
+    L"Kembali",
+
     // settings window
     L"Pengaturan wslpm",
     L"Bahasa",

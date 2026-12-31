@@ -34,6 +34,25 @@ const wchar_t* const kFr[] = {
     L"automatique",
     L"Distribution :",
 
+    // connection wizard
+    L"Assistant de connexion",
+    L"Étape %d sur 3",
+    L"Quel disque voulez-vous ouvrir ?",
+    L"Votre disque n'est pas dans la liste ? Branchez-le et il apparaîtra ici tout seul.",
+    L"Sur quelle partition sont vos fichiers ?",
+    L"En cas de doute, gardez ce qui est déjà sélectionné.",
+    L"Que voulez-vous faire avec les fichiers ?",
+    L"Consulter et copier",
+    L"Sans risque : rien ne change sur le disque",
+    L"Consulter, copier et modifier",
+    L"Si vous devez enregistrer ou supprimer des fichiers sur ce disque",
+    L"Cela peut prendre quelques minutes. Si la partition est chiffrée, le mot de passe vous sera demandé.",
+    L"Terminé, vos fichiers sont prêts",
+    L"Cliquez sur « %s » pour voir les fichiers.",
+    L"Quand vous aurez fini, revenez ici et cliquez sur « %s ». Ne débranchez le disque qu'après.",
+    L"Suivant",
+    L"Retour",
+
     // settings window
     L"Paramètres de wslpm",
     L"Langue",

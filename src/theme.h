@@ -58,6 +58,9 @@ namespace Theme {
     // WM_CTLCOLOR* reply for our modal dialogs (DefDlgProc paints them).
     HBRUSH dlgCtlColor(HDC hdc, UINT msg);
 
+    // MessageBoxW that is laid out in the direction of the language
+    int messageBox(HWND owner, const wchar_t* text, const wchar_t* title, UINT flags);
+
     // Width in pixels of text in the given font, for label columns that have to
     // fit whatever the translation is.
     int textWidth(HFONT font, const wchar_t* text);

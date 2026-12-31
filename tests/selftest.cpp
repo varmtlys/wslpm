@@ -131,6 +131,7 @@ int main() {
     for (size_t i = 1; languageCode(i); i++) {
         setLanguage(languageCode(i));
         assert(language() == languageCode(i) && *languageName(i));
+        assert(rtl() == (language() == L"ar"));
         for (int id = 0; id < S_COUNT; id++) assert(*tr((Str)id) && arguments(tr((Str)id)) == expected[id]);
     }
     assert(std::wstring(languageCode(0)) == L"auto" && languageCode(20) && !languageCode(21));
@@ -140,9 +141,8 @@ int main() {
     assert(language() == L"auto");
     setLanguage(L"ru");
     assert(std::wstring(tr(S_SETTINGS)) == L"Настройки");
-    assert(rtl() == false);
-    setLanguage(L"ar");
-    assert(rtl() == true);
+    setLanguage(L"ar");                 // the path keeps its own direction
+    assert(trf(S_OP_MOUNTED_AT, L"/mnt/data").find(L"\u200E/mnt/data\u200E") != std::wstring::npos);
 
     // format strings keep their arguments
     setLanguage(L"en");

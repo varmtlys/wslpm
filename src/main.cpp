@@ -30,12 +30,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
 
     // Register and create main window
     if (!AppWindow::Register(hInstance)) {
-        MessageBoxW(nullptr, tr(S_ERR_REGISTER_CLASS), tr(S_T_ERROR), MB_ICONERROR);
+        Theme::messageBox(nullptr, tr(S_ERR_REGISTER_CLASS), tr(S_T_ERROR), MB_ICONERROR);
         return 1;
     }
     AppWindow app;
     if (!app.Create(hInstance)) {
-        MessageBoxW(nullptr, tr(S_ERR_CREATE_WINDOW), tr(S_T_ERROR), MB_ICONERROR);
+        Theme::messageBox(nullptr, tr(S_ERR_CREATE_WINDOW), tr(S_T_ERROR), MB_ICONERROR);
         return 1;
     }
 

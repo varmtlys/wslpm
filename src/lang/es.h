@@ -34,6 +34,25 @@ const wchar_t* const kEs[] = {
     L"automático",
     L"Distribución:",
 
+    // connection wizard
+    L"Asistente de conexión",
+    L"Paso %d de 3",
+    L"¿Qué disco quieres abrir?",
+    L"¿Tu disco no está en la lista? Conéctalo y aparecerá aquí solo.",
+    L"¿En qué partición están tus archivos?",
+    L"Si tienes dudas, deja lo que ya está seleccionado.",
+    L"¿Qué quieres hacer con los archivos?",
+    L"Ver y copiar",
+    L"Seguro: nada cambia en el disco",
+    L"Ver, copiar y modificar",
+    L"Si necesitas guardar archivos en este disco o borrar alguno",
+    L"Puede tardar unos minutos. Si la partición está cifrada, se te pedirá la contraseña.",
+    L"Listo, tus archivos están disponibles",
+    L"Pulsa «%s» para ver los archivos.",
+    L"Cuando termines, vuelve aquí y pulsa «%s». Desenchufa el disco solo después.",
+    L"Siguiente",
+    L"Atrás",
+
     // settings window
     L"Configuración de wslpm",
     L"Idioma",

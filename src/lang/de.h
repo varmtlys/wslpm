@@ -34,6 +34,25 @@ const wchar_t* const kDe[] = {
     L"automatisch",
     L"Distribution:",
 
+    // connection wizard
+    L"Verbindungsassistent",
+    L"Schritt %d von 3",
+    L"Welchen Datenträger möchten Sie öffnen?",
+    L"Ihr Datenträger ist nicht in der Liste? Schließen Sie ihn an, er erscheint dann von selbst.",
+    L"Auf welcher Partition liegen Ihre Dateien?",
+    L"Wenn Sie unsicher sind, lassen Sie die Auswahl, wie sie ist.",
+    L"Was möchten Sie mit den Dateien tun?",
+    L"Ansehen und kopieren",
+    L"Sicher: Auf dem Datenträger ändert sich nichts",
+    L"Ansehen, kopieren und ändern",
+    L"Wenn Sie Dateien auf diesem Datenträger speichern oder löschen möchten",
+    L"Das kann einige Minuten dauern. Ist die Partition verschlüsselt, wird das Passwort abgefragt.",
+    L"Fertig, Ihre Dateien sind bereit",
+    L"Klicken Sie auf „%s“, um die Dateien zu sehen.",
+    L"Wenn Sie fertig sind, kehren Sie hierher zurück und klicken Sie auf „%s“. Ziehen Sie den Datenträger erst danach ab.",
+    L"Weiter",
+    L"Zurück",
+
     // settings window
     L"wslpm-Einstellungen",
     L"Sprache",

@@ -21,6 +21,23 @@ static HWND MakeControl(HWND parent, HINSTANCE hi, const wchar_t* cls, const std
     return hw;
 }
 
+// A dialog does not take the mirroring over from its owner, so it goes into the template
+static INT_PTR OpenDialog(UINT id, HWND owner, DLGPROC proc, LPARAM lp) {
+    const HINSTANCE hi = GetModuleHandleW(nullptr);
+    HRSRC res = FindResourceW(hi, MAKEINTRESOURCEW(id), RT_DIALOG);
+    const auto* t = (const BYTE*)LockResource(LoadResource(hi, res));
+    std::vector<BYTE> dlg(t, t + SizeofResource(hi, res));
+    if (rtl()) *(DWORD*)&dlg[8] |= WS_EX_LAYOUTRTL;  // exStyle of DLGTEMPLATEEX
+    return DialogBoxIndirectParamW(hi, (LPCDLGTEMPLATEW)dlg.data(), owner, proc, lp);
+}
+
+// Paths, passwords and commands are read from left to right in every language
+static void ReadLeftToRight(HWND edit) {
+    SetWindowLongW(edit, GWL_EXSTYLE, GetWindowLongW(edit, GWL_EXSTYLE) & ~WS_EX_RTLREADING);
+}
+
+static const wchar_t* FoldedMark() { return rtl() ? L"◂  " : L"▸  "; }
+
 static std::wstring ControlText(HWND ctl) {
     const int len = GetWindowTextLengthW(ctl);
     std::wstring s((size_t)len + 1, 0);
@@ -145,7 +162,7 @@ LRESULT AppWindow::handleMsg(UINT msg, WPARAM wp, LPARAM lp) {
         // Once there were some, an empty answer is a failure to answer
         if (*distros != m_distros && !distros->empty()) { m_distros = std::move(*distros); fillDistros(); }
         if (m_distros.empty() && !m_scanned)
-            MessageBoxW(m_hwnd, tr(S_WSL_MISSING_BODY), tr(S_T_WSL_MISSING), MB_ICONERROR);
+            Theme::messageBox(front(), tr(S_WSL_MISSING_BODY), tr(S_T_WSL_MISSING), MB_ICONERROR);
         return 0;
     }
     case WM_APP_SCAN_DONE:
@@ -161,8 +178,13 @@ LRESULT AppWindow::handleMsg(UINT msg, WPARAM wp, LPARAM lp) {
         setBusy(false);
         setStatus(text->empty() ? tr(S_STATUS_CANCELLED) : *text);
         rebuildRows();
+        const bool wizard = m_wiz.hwnd && m_wiz.step == WizWork;  // it shows the outcome itself
+        if (wizard) {
+            m_wiz.result = *text;
+            wizardGo(!wp ? WizFailed : m_wiz.connecting ? WizDone : WizEnd);
+        }
         if (!wp) m_closeWhenIdle = false;  // stay open: there is something to deal with
-        if (!wp && !text->empty()) MessageBoxW(m_hwnd, text->c_str(), tr(S_T_ERROR), MB_ICONERROR);
+        if (!wp && !text->empty() && !wizard) Theme::messageBox(m_hwnd, text->c_str(), tr(S_T_ERROR), MB_ICONERROR);
         if (m_closeWhenIdle) PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
         else scan();
         return 0;
@@ -186,9 +208,9 @@ LRESULT AppWindow::handleMsg(UINT msg, WPARAM wp, LPARAM lp) {
         appendLog(*std::unique_ptr<std::wstring>((std::wstring*)lp));
         return 0;
     case WM_APP_ASK_KEY:
-        return DialogBoxParamW(m_hInst, MAKEINTRESOURCEW(IDD_DIALOG_PASSWORD), m_hwnd, PasswordDlgProc, lp) == IDOK;
+        return OpenDialog(IDD_DIALOG_PASSWORD, front(), PasswordDlgProc, lp) == IDOK;
     case WM_APP_CONFIRM:
-        return MessageBoxW(m_hwnd, (const wchar_t*)lp, tr(S_T_CONFIRM),
+        return Theme::messageBox(front(), (const wchar_t*)lp, tr(S_T_CONFIRM),
                            MB_YESNO | (wp ? MB_ICONWARNING | MB_DEFBUTTON2 : MB_ICONQUESTION)) == IDYES;
     case WM_CLOSE: onClose(); return 0;
     case WM_QUERYENDSESSION: {  // Windows is shutting down and shows the reason to wait
@@ -220,6 +242,8 @@ void AppWindow::onCreate() {
     m_fontSmall = CreateFontIndirectW(&lf);
     lf.lfHeight = -22; wcscpy_s(lf.lfFaceName, L"Segoe MDL2 Assets");
     m_fontIcon = CreateFontIndirectW(&lf);
+    lf.lfHeight = -21; lf.lfWeight = FW_SEMIBOLD; wcscpy_s(lf.lfFaceName, L"Segoe UI");
+    m_fontTitle = CreateFontIndirectW(&lf);
 
     createControls();
     applyTheme();
@@ -249,6 +273,7 @@ void AppWindow::createControls() {
 
     m_lblDisks = make(L"STATIC", tr(S_DISKS), SS_LEFT | SS_CENTERIMAGE, 0);
     SendMessageW(m_lblDisks, WM_SETFONT, (WPARAM)m_fontBold, TRUE);
+    m_btnWizard   = make(L"BUTTON", tr(S_WIZARD), button, IDC_BTN_WIZARD);
     m_btnRefresh  = make(L"BUTTON", tr(S_REFRESH), button, IDC_BTN_REFRESH);
     m_btnCompact  = make(L"BUTTON", tr(S_COMPACT_VHDX), button, IDC_BTN_COMPACT);
     m_btnSettings = make(L"BUTTON", tr(S_SETTINGS), button, IDC_BTN_SETTINGS);
@@ -269,11 +294,15 @@ void AppWindow::createControls() {
     SendMessageW(m_comboType, CB_SETCURSEL, 0, 0);
     m_lblMP = make(L"STATIC", tr(S_MOUNT_POINT), SS_LEFT | SS_CENTERIMAGE, 0);
     m_editMP = make(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_EDIT_MOUNTPOINT, WS_EX_CLIENTEDGE);
+    ReadLeftToRight(m_editMP);
     SendMessageW(m_editMP, EM_SETCUEBANNER, TRUE, (LPARAM)tr(S_MP_AUTO));
     m_lblDistro = make(L"STATIC", tr(S_DISTRIBUTION), SS_LEFT | SS_CENTERIMAGE, 0);
     m_comboDistro = make(L"COMBOBOX", L"", combo, IDC_COMBO_DISTRO);
 
     m_editLog = make(L"EDIT", L"", ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL | WS_TABSTOP, IDC_EDIT_LOG);
+    ReadLeftToRight(m_editLog);
+    SetWindowLongW(m_editLog, GWL_EXSTYLE, GetWindowLongW(m_editLog, GWL_EXSTYLE) & ~WS_EX_RIGHT);
+    SetWindowLongW(m_editLog, GWL_STYLE, GetWindowLongW(m_editLog, GWL_STYLE) & ~ES_RIGHT);
     SendMessageW(m_editLog, EM_SETLIMITTEXT, 0, 0);  // no limit
     SendMessageW(m_editLog, EM_SETMARGINS, EC_LEFTMARGIN, Theme::MARGIN);
     m_status = make(L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS, IDC_STATUS);
@@ -292,7 +321,7 @@ void AppWindow::layout() {
     RECT rc; GetClientRect(m_hwnd, &rc);
     const int w = rc.right, h = rc.bottom, pad = (BAR_H - BTN_H) / 2;
 
-    SetWindowTextW(m_btnAdvanced, (std::wstring(m_advanced ? L"▾  " : L"▸  ") + tr(S_ADVANCED)).c_str());
+    SetWindowTextW(m_btnAdvanced, (std::wstring(m_advanced ? L"▾  " : FoldedMark()) + tr(S_ADVANCED)).c_str());
     SetWindowTextW(m_btnLog, (std::wstring(m_logOpen ? L"▾  " : L"▴  ") + tr(S_COMMAND_LOG)).c_str());
 
     auto place = [&](HWND c, int x, int y, int cw, int ch, bool show = true) {
@@ -308,7 +337,7 @@ void AppWindow::layout() {
     };
 
     int x = w - MARGIN;
-    for (HWND c : { m_btnSettings, m_btnCompact, m_btnRefresh }) placeRight(c, x, pad);
+    for (HWND c : { m_btnSettings, m_btnCompact, m_btnRefresh, m_btnWizard }) placeRight(c, x, pad);
     place(m_lblDisks, MARGIN, pad, max(0, x - MARGIN), BTN_H);
 
     int bottom = h - BAR_H;
@@ -379,7 +408,17 @@ void AppWindow::rebuildControls() {
     SetWindowTextW(m_status, status.c_str());
     appendLog(log);
     fillDistros();
+    if (m_wiz.hwnd) themeWizard();  // Windows switched light/dark behind it
     rebuildRows();
+}
+
+// The themed progress bar ignores colors
+static void ThemeProgress(HWND bar) {
+    SetWindowTheme(bar, L"", L"");
+    SetWindowLongW(bar, GWL_EXSTYLE, GetWindowLongW(bar, GWL_EXSTYLE) & ~WS_EX_STATICEDGE);
+    SetWindowPos(bar, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    SendMessageW(bar, PBM_SETBARCOLOR, 0, Theme::palette().accent);
+    SendMessageW(bar, PBM_SETBKCOLOR, 0, Theme::palette().button);
 }
 
 void AppWindow::applyTheme() {
@@ -390,12 +429,7 @@ void AppWindow::applyTheme() {
         return TRUE;
     }, 0);
     Theme::applyControl(m_editLog, false);  // the dark scroll bar comes with the Explorer theme
-    // The themed progress bar ignores colors
-    SetWindowTheme(m_progress, L"", L"");
-    SetWindowLongW(m_progress, GWL_EXSTYLE, GetWindowLongW(m_progress, GWL_EXSTYLE) & ~WS_EX_STATICEDGE);
-    SetWindowPos(m_progress, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    SendMessageW(m_progress, PBM_SETBARCOLOR, 0, Theme::palette().accent);
-    SendMessageW(m_progress, PBM_SETBKCOLOR, 0, Theme::palette().button);
+    ThemeProgress(m_progress);
     RedrawWindow(m_hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 
@@ -407,7 +441,7 @@ HBRUSH AppWindow::onCtlColor(HDC hdc, HWND ctl, UINT msg) {
         SetBkColor(hdc, p.surface);
         return Theme::surfaceBrush();
     }
-    const bool band = ctl == m_lblDisks || ctl == m_status || ctl == m_btnRefresh || ctl == m_btnCompact ||
+    const bool band = ctl == m_lblDisks || ctl == m_status || ctl == m_btnWizard || ctl == m_btnRefresh || ctl == m_btnCompact ||
                       ctl == m_btnSettings || ctl == m_btnLog || ctl == m_btnCopy;
     SetBkColor(hdc, band ? p.toolbar : p.window);
     return band ? Theme::toolbarBrush() : Theme::windowBrush();
@@ -436,8 +470,10 @@ static void Text(HDC dc, HFONT font, COLORREF color, const std::wstring& s, RECT
 
 void AppWindow::drawButton(DRAWITEMSTRUCT* dis) {
     const auto& p = Theme::palette();
-    FillRound(dis->hDC, dis->rcItem, (dis->itemState & ODS_SELECTED) ? p.button_down : p.button, p.border);
-    Text(dis->hDC, m_font, (dis->itemState & ODS_DISABLED) ? p.hint : p.text, ControlText(dis->hwndItem), dis->rcItem, DT_CENTER);
+    const bool off = dis->itemState & ODS_DISABLED, down = dis->itemState & ODS_SELECTED;
+    const bool main = dis->hwndItem == m_btnWizard && !off && !down;  // where to start for those who are lost
+    FillRound(dis->hDC, dis->rcItem, main ? p.accent : down ? p.button_down : p.button, main ? p.accent : p.border);
+    Text(dis->hDC, m_font, off ? p.hint : main ? p.on_accent : p.text, ControlText(dis->hwndItem), dis->rcItem, DT_CENTER);
     if ((dis->itemState & ODS_FOCUS) && !(dis->itemState & ODS_NOFOCUSRECT)) {
         RECT fr = dis->rcItem;
         InflateRect(&fr, -3, -3);
@@ -491,22 +527,7 @@ void AppWindow::drawRow(DRAWITEMSTRUCT* dis) {
         rc.left += Theme::MARGIN + (r.disk >= 0 ? 20 : 0);
         Text(dc, m_fontSmall, p.hint, r.title, rc);
     } else {
-        const bool volume = r.kind == Row::Volume, connected = !r.mountPoint.empty();
-        int x = rc.left + Theme::MARGIN + (volume ? 20 : 0);
-        const bool locked = r.badge.rfind(L"luks", 0) == 0 && !connected;
-        const wchar_t* icon = !volume ? L"\uEDA2" : locked ? L"\uE72E" : L"\uE8B7";  // drive, lock, folder
-        Text(dc, m_fontIcon, connected ? p.success : p.text, icon, { x, rc.top, x + 28, rc.bottom });
-        x += 36;
-        if (!r.badge.empty()) {
-            const int w = Theme::textWidth(m_fontSmall, r.badge.c_str()) + 16, mid = (rc.top + rc.bottom) / 2;
-            const RECT badge = { right - w, mid - 11, right, mid + 11 };
-            FillRound(dc, badge, p.window, p.border);
-            Text(dc, m_fontSmall, p.hint, r.badge, badge, DT_CENTER);
-            right -= w + Theme::MARGIN;
-        }
-        const int mid = r.detail.empty() ? rc.bottom : (rc.top + rc.bottom) / 2 + 1;
-        Text(dc, volume ? m_font : m_fontBold, p.text, r.title, { x, rc.top + (r.detail.empty() ? 0 : 5), right, mid });
-        Text(dc, m_fontSmall, connected ? p.success : p.hint, r.detail, { x, mid, right, rc.bottom - 6 });
+        drawRowText(dc, r, { rc.left + Theme::MARGIN + (r.kind == Row::Volume ? 20 : 0), rc.top, rc.right, rc.bottom }, right);
     }
     if (focused) {
         InflateRect(&rc, -2, -2);
@@ -516,7 +537,48 @@ void AppWindow::drawRow(DRAWITEMSTRUCT* dis) {
     }
 }
 
+// The icon, both lines and the badge of a disk or a volume
+void AppWindow::drawRowText(HDC dc, const Row& r, const RECT& rc, int right) {
+    const auto& p = Theme::palette();
+    const bool volume = r.kind == Row::Volume, connected = !r.mountPoint.empty();
+    int x = rc.left;
+    const bool locked = r.badge.rfind(L"luks", 0) == 0 && !connected;
+    const wchar_t* icon = r.icon ? r.icon : !volume ? L"\uEDA2" : locked ? L"\uE72E" : L"\uE8B7";  // drive, lock, folder
+    Text(dc, m_fontIcon, connected ? p.success : p.text, icon, { x, rc.top, x + 28, rc.bottom });
+    x += 36;
+    if (!r.badge.empty()) {
+        const int w = Theme::textWidth(m_fontSmall, r.badge.c_str()) + 16, mid = (rc.top + rc.bottom) / 2;
+        const RECT badge = { right - w, mid - 11, right, mid + 11 };
+        FillRound(dc, badge, p.window, p.border);
+        Text(dc, m_fontSmall, p.hint, r.badge, badge, DT_CENTER);
+        right -= w + Theme::MARGIN;
+    }
+    const int mid = r.detail.empty() ? rc.bottom : (rc.top + rc.bottom) / 2 + 1;
+    Text(dc, volume ? m_font : m_fontBold, p.text, r.title, { x, rc.top + (r.detail.empty() ? 0 : 5), right, mid });
+    Text(dc, m_fontSmall, connected ? p.success : p.hint, r.detail, { x, mid, right, rc.bottom - 6 });
+}
+
 // ── The list ─────────────────────────────────────────────
+
+// Fills a list box; the text is what a screen reader reads out
+static void FillList(HWND list, const std::vector<std::wstring>& texts, LRESULT sel, LRESULT top) {
+    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    for (auto& s : texts) SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)s.c_str());
+    SendMessageW(list, LB_SETCURSEL, sel, 0);
+    SendMessageW(list, LB_SETTOPINDEX, top, 0);
+    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(list, nullptr, TRUE);
+}
+
+template <class Rows> static std::vector<std::wstring> RowTexts(const Rows& rows) {
+    std::vector<std::wstring> texts;
+    for (auto& r : rows) {
+        texts.push_back(r.title);
+        for (auto* part : { &r.badge, &r.detail }) if (!part->empty()) texts.back() += L", " + *part;
+    }
+    return texts;
+}
 
 void AppWindow::rebuildRows() {
     const auto mounted = m_ops.mounted();
@@ -533,10 +595,10 @@ void AppWindow::rebuildRows() {
     for (int d = 0; d < (int)m_disks.size(); d++) {
         const DiskInfo& disk = m_disks[d];
         if (disk.isSystem || disk.isBoot) { systemHidden = true; continue; }
-        m_rows.push_back({Row::Disk, disk.model, disk.busType + L", " + FormatSize(disk.sizeBytes), L"", d});
+        m_rows.push_back({Row::Disk, ltr(disk.model), disk.busType + L", " + FormatSize(disk.sizeBytes), L"", d});
 
         auto addVolume = [&](int part, uint64_t offset, std::wstring title, const std::wstring& label, const std::wstring& fs, const std::wstring& letter) {
-            if (!label.empty()) title = label + L"  ·  " + title;
+            if (!label.empty()) title = ltr(label) + L"  ·  " + title;
             bool connected = false;
             for (size_t i = 0; i < mounted.size(); i++)
                 if (!shown[i] && mounted[i].diskNumber == disk.number && mounted[i].partOffset == offset) {
@@ -556,7 +618,7 @@ void AppWindow::rebuildRows() {
         }
         if (disk.partitions.empty()) addVolume(-1, 0, trf(S_VOLUME_DISK, FormatSize(disk.sizeBytes).c_str()), disk.label, disk.fs, L"");
         if (service) {
-            Row note{Row::Note, L"▸  " + trf(S_NOTE_HIDDEN, service), L"", L"", d};
+            Row note{Row::Note, FoldedMark() + trf(S_NOTE_HIDDEN, service), L"", L"", d};
             note.action = CMD_TOGGLE_HIDDEN;
             m_rows.push_back(note);
         }
@@ -567,23 +629,13 @@ void AppWindow::rebuildRows() {
         if (shown[i]) continue;
         if (!header) m_rows.push_back({Row::Disk, tr(S_GROUP_OTHER)});
         header = true;
-        connectedRow(i, mounted[i].distro + L": " + mounted[i].mountPoint, -1, -1);
+        connectedRow(i, ltr(mounted[i].distro + L": " + mounted[i].mountPoint), -1, -1);
     }
     if (m_rows.empty()) m_rows.push_back({Row::Note, tr(m_scanFailed ? S_STATUS_SCAN_FAILED : m_scanned || !m_disks.empty() ? S_NOTE_EMPTY : S_STATUS_REFRESHING)});
     if (systemHidden) m_rows.push_back({Row::Note, tr(S_NOTE_SYSTEM)});
 
-    const LRESULT sel = SendMessageW(m_list, LB_GETCURSEL, 0, 0), top = SendMessageW(m_list, LB_GETTOPINDEX, 0, 0);
-    SendMessageW(m_list, WM_SETREDRAW, FALSE, 0);
-    SendMessageW(m_list, LB_RESETCONTENT, 0, 0);
-    for (auto& r : m_rows) {  // the text is what a screen reader reads out
-        std::wstring s = r.title;
-        for (auto* part : { &r.badge, &r.detail }) if (!part->empty()) s += L", " + *part;
-        SendMessageW(m_list, LB_ADDSTRING, 0, (LPARAM)s.c_str());
-    }
-    SendMessageW(m_list, LB_SETCURSEL, sel, 0);
-    SendMessageW(m_list, LB_SETTOPINDEX, top, 0);
-    SendMessageW(m_list, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(m_list, nullptr, TRUE);
+    FillList(m_list, RowTexts(m_rows), SendMessageW(m_list, LB_GETCURSEL, 0, 0), SendMessageW(m_list, LB_GETTOPINDEX, 0, 0));
+    wizardUpdate();
 }
 
 LRESULT CALLBACK AppWindow::ListProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR ref) {
@@ -642,6 +694,7 @@ void AppWindow::onCommand(WORD id, WORD code) {
         if ((GetWindowLongW(GetFocus(), GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW && GetFocus() != m_list)
             SendMessageW(GetFocus(), BM_CLICK, 0, 0);
         break;
+    case IDC_BTN_WIZARD:   showWizard(); break;
     case IDC_BTN_REFRESH:  scan(); break;
     case IDC_BTN_COMPACT:  compact(); break;
     case IDC_BTN_SETTINGS: showSettings(); break;
@@ -708,6 +761,7 @@ void AppWindow::setBusy(bool on) {
     m_busy = on;
     // Compaction stops WSL: not before it is known what an earlier run left connected
     EnableWindow(m_btnCompact, !on && m_scanned);
+    EnableWindow(m_btnWizard, !on);
     const LONG_PTR style = GetWindowLongPtrW(m_progress, GWL_STYLE);
     SetWindowLongPtrW(m_progress, GWL_STYLE, on ? style | PBS_MARQUEE : style & ~PBS_MARQUEE);
     SendMessageW(m_progress, PBM_SETMARQUEE, on, 0);
@@ -727,13 +781,17 @@ void AppWindow::runOp(const std::wstring& status, std::function<bool(std::wstrin
     }).detach();
 }
 
+static std::wstring AutoMountPoint(const DiskInfo& disk, const PartitionInfo& part) {
+    return L"/mnt/disk" + std::to_wstring(disk.number) + (part.number ? L"p" + std::to_wstring(part.number) : L"");
+}
+
 void AppWindow::connectRow(const Row& r) {
     const DiskInfo disk = m_disks[r.disk];
     const PartitionInfo part = r.part >= 0 ? disk.partitions[r.part] : PartitionInfo{};
     MountOptions o;
     o.distro = ControlText(m_comboDistro);
     if (o.distro.empty()) {
-        MessageBoxW(m_hwnd, tr(S_WSL_MISSING_BODY), tr(S_T_WSL_MISSING), MB_ICONERROR);
+        Theme::messageBox(m_hwnd, tr(S_WSL_MISSING_BODY), tr(S_T_WSL_MISSING), MB_ICONERROR);
         return;
     }
     o.readOnly = checked(m_chkRO);
@@ -743,16 +801,18 @@ void AppWindow::connectRow(const Row& r) {
     const std::wstring typed = ControlText(m_editMP);
     o.mountPoint = cleanMountPoint(typed);
     if (typed.empty()) {
-        o.mountPoint = L"/mnt/disk" + std::to_wstring(disk.number);
-        if (part.number) o.mountPoint += L"p" + std::to_wstring(part.number);
+        o.mountPoint = AutoMountPoint(disk, part);
     } else if (o.mountPoint.empty()) {
-        MessageBoxW(m_hwnd, tr(S_BAD_MOUNT_POINT), tr(S_T_ERROR), MB_ICONERROR);
+        Theme::messageBox(m_hwnd, tr(S_BAD_MOUNT_POINT), tr(S_T_ERROR), MB_ICONERROR);
         return;
     }
     SetWindowTextW(m_editMP, L"");  // it was meant for this volume only
     SendMessageW(m_comboType, CB_SETCURSEL, 0, 0);
 
-    const bool open = checked(m_chkOpen);
+    connect(disk, part, o, checked(m_chkOpen));
+}
+
+void AppWindow::connect(const DiskInfo& disk, const PartitionInfo& part, const MountOptions& o, bool open) {
     runOp(tr(S_STATUS_CONNECTING), [=](std::wstring& msg) {
         const bool ok = m_ops.connect(disk, part, o, msg);
         if (ok && open)
@@ -762,14 +822,15 @@ void AppWindow::connectRow(const Row& r) {
 }
 
 void AppWindow::onClose() {
+    if (!IsWindowEnabled(m_hwnd)) return;  // a dialog is open, it has to be dealt with first
     if (m_busy) {
-        if (!m_closeWhenIdle && MessageBoxW(m_hwnd, tr(S_CLOSE_OP_RUNNING), tr(S_T_OP_RUNNING), MB_YESNO | MB_ICONQUESTION) == IDYES) {
+        if (!m_closeWhenIdle && Theme::messageBox(m_hwnd, tr(S_CLOSE_OP_RUNNING), tr(S_T_OP_RUNNING), MB_YESNO | MB_ICONQUESTION) == IDYES) {
             if (m_busy) { m_closeWhenIdle = true; return; }
         } else return;
     }
     m_closeWhenIdle = false;
     if (!m_ops.mounted().empty()) {
-        const int answer = MessageBoxW(m_hwnd, tr(S_CLOSE_HAS_MOUNTS), tr(S_CLOSE), MB_YESNOCANCEL | MB_ICONQUESTION);
+        const int answer = Theme::messageBox(m_hwnd, tr(S_CLOSE_HAS_MOUNTS), tr(S_CLOSE), MB_YESNOCANCEL | MB_ICONQUESTION);
         if (answer == IDCANCEL) return;
         if (answer == IDYES) {
             m_closeWhenIdle = true;
@@ -785,7 +846,7 @@ void AppWindow::onClose() {
         Sleep(20);
     }
     DestroyWindow(m_hwnd); // stop painting before the fonts go away
-    for (HFONT f : { m_font, m_fontBold, m_fontSmall, m_fontIcon }) DeleteObject(f);
+    for (HFONT f : { m_font, m_fontBold, m_fontSmall, m_fontIcon, m_fontTitle }) DeleteObject(f);
 }
 
 // ── Status and log ───────────────────────────────────────
@@ -846,7 +907,8 @@ INT_PTR CALLBACK AppWindow::CompactDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARA
         ThemeDialog(hDlg);
         HWND lb = GetDlgItem(hDlg, IDC_LIST_IMAGES);
         for (auto& img : p->images) {
-            std::wstring s = FormatSize(img.sizeBytes) + L" — " + img.name + L"  (" + img.vhdxPath + L")";
+            const std::wstring next = rtl() ? L"\u200F" : L"";  // the parts follow each other in the direction of the language
+            const std::wstring s = ltr(FormatSize(img.sizeBytes)) + next + L" — " + ltr(img.name) + next + L"  (" + ltr(img.vhdxPath) + L")";
             SendMessageW(lb, LB_ADDSTRING, 0, (LPARAM)s.c_str());
         }
         SendMessageW(lb, LB_SETCURSEL, 0, 0);
@@ -872,15 +934,15 @@ INT_PTR CALLBACK AppWindow::CompactDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARA
 void AppWindow::compact() {
     if (m_busy || !m_scanned) return;
     if (!m_ops.mounted().empty()) {
-        MessageBoxW(m_hwnd, tr(S_COMPACT_NEED_UNMOUNT), tr(S_COMPACT_VHDX), MB_ICONWARNING);
+        Theme::messageBox(m_hwnd, tr(S_COMPACT_NEED_UNMOUNT), tr(S_COMPACT_VHDX), MB_ICONWARNING);
         return;
     }
     CompactDlgParam param{ m_ops.getWSLImages() };
     if (param.images.empty()) {
-        MessageBoxW(m_hwnd, tr(S_COMPACT_NO_IMAGES), tr(S_COMPACT_VHDX), MB_ICONWARNING);
+        Theme::messageBox(m_hwnd, tr(S_COMPACT_NO_IMAGES), tr(S_COMPACT_VHDX), MB_ICONWARNING);
         return;
     }
-    if (DialogBoxParamW(m_hInst, MAKEINTRESOURCEW(IDD_DIALOG_COMPACT), m_hwnd, CompactDlgProc, (LPARAM)&param) != IDOK)
+    if (OpenDialog(IDD_DIALOG_COMPACT, m_hwnd, CompactDlgProc, (LPARAM)&param) != IDOK)
         return;
     const WSLImage img = param.images[param.selected];
     const HWND hwnd = m_hwnd;
@@ -920,7 +982,7 @@ INT_PTR CALLBACK AppWindow::SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
             if (Theme::mode() == Theme::modes()[i]) SendMessageW(theme, CB_SETCURSEL, i, 0);
         }
         HWND about = GetDlgItem(hDlg, IDC_LINK_ABOUT);
-        SetWindowTextW(about, L"WSL Partition Manager " APP_VERSION L"\n\u00A9 2026 " APP_AUTHOR L", MIT\n<a>" APP_URL L"</a>");
+        SetWindowTextW(about, (L"WSL Partition Manager " APP_VERSION L"\n" + ltr(L"\u00A9 2026 " APP_AUTHOR L", MIT") + L"\n<a>" APP_URL L"</a>").c_str());
         LITEM link{};  // the default link blue is hard to read on a dark window
         link.mask = LIF_ITEMINDEX | LIF_STATE;
         link.state = link.stateMask = LIS_DEFAULTCOLORS;
@@ -952,6 +1014,7 @@ INT_PTR CALLBACK AppWindow::SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
         const WORD id = LOWORD(wp);
         if ((id == IDC_COMBO_LANGUAGE || id == IDC_COMBO_THEME) && HIWORD(wp) == CBN_SELCHANGE) {
             const int sel = (int)SendMessageW((HWND)lp, CB_GETCURSEL, 0, 0);
+            const bool wasRtl = rtl();
             if (sel < 0) return TRUE;
             if (id == IDC_COMBO_LANGUAGE) {
                 setLanguage(languageCode(sel));
@@ -970,6 +1033,7 @@ INT_PTR CALLBACK AppWindow::SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
             }
             Prefs::save();
             PostMessageW((HWND)GetWindowLongPtrW(hDlg, DWLP_USER), WM_APP_PREFS_CHANGED, 0, 0);
+            if (rtl() != wasRtl) EndDialog(hDlg, IDRETRY);
             return TRUE;
         }
         if (id == IDOK || id == IDCANCEL) { EndDialog(hDlg, IDOK); return TRUE; }
@@ -983,8 +1047,262 @@ INT_PTR CALLBACK AppWindow::SettingsDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
 }
 
 void AppWindow::showSettings() {
-    DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_DIALOG_SETTINGS),
-                    m_hwnd, SettingsDlgProc, (LPARAM)m_hwnd);
+    // Opened again when the new language is written in the other direction
+    while (OpenDialog(IDD_DIALOG_SETTINGS, m_hwnd, SettingsDlgProc, (LPARAM)m_hwnd) == IDRETRY) {}
+}
+
+// ── Wizard ───────────────────────────────────────────────
+
+// Three questions with a ready answer to each, then the result. The disks and volumes
+// are the rows of the main list, so both always show the same.
+void AppWindow::showWizard() {
+    if (m_busy) return;
+    m_wiz = {};
+    OpenDialog(IDD_DIALOG_WIZARD, m_hwnd, WizardDlgProc, (LPARAM)this);
+    m_wiz.hwnd = nullptr;
+}
+
+constexpr int WIZ_W = 620, WIZ_H = 440, WIZ_PAD = 20, WIZ_ROW = 62;
+
+void AppWindow::wizardInit(HWND hDlg) {
+    m_wiz.hwnd = hDlg;
+    SetWindowTextW(hDlg, tr(S_WIZARD));
+    RECT rc = { 0, 0, WIZ_W, WIZ_H }, own;
+    AdjustWindowRectEx(&rc, GetWindowLongW(hDlg, GWL_STYLE), FALSE, GetWindowLongW(hDlg, GWL_EXSTYLE));
+    const int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    GetWindowRect(m_hwnd, &own);
+    SetWindowPos(hDlg, nullptr, (own.left + own.right - w) / 2, (own.top + own.bottom - h) / 2, w, h, SWP_NOZORDER);
+    for (HWND c = GetWindow(hDlg, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) SendMessageW(c, WM_SETFONT, (WPARAM)m_font, FALSE);
+    SendDlgItemMessageW(hDlg, IDC_WIZ_STEP, WM_SETFONT, (WPARAM)m_fontSmall, FALSE);
+    SendDlgItemMessageW(hDlg, IDC_WIZ_TITLE, WM_SETFONT, (WPARAM)m_fontTitle, FALSE);
+    SendDlgItemMessageW(hDlg, IDC_WIZ_LIST, LB_SETITEMHEIGHT, 0, WIZ_ROW);
+    SendDlgItemMessageW(hDlg, IDC_WIZ_PROGRESS, PBM_SETMARQUEE, TRUE, 0);
+    themeWizard();
+    wizardGo(WizDisk);
+}
+
+void AppWindow::themeWizard() {
+    ThemeDialog(m_wiz.hwnd);
+    ThemeProgress(GetDlgItem(m_wiz.hwnd, IDC_WIZ_PROGRESS));
+    RedrawWindow(m_wiz.hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+// Finds the same row again after a scan
+std::wstring AppWindow::rowKey(const Row& r) const {
+    if (r.disk < 0) return r.title;
+    const DiskInfo& d = m_disks[r.disk];
+    return std::to_wstring(d.number) + L"|" + d.instanceId + L"|" + std::to_wstring(r.part) + L"|" + r.mountPoint;
+}
+
+// Shows the current step. Also called after every scan: a disk may have come or gone.
+void AppWindow::wizardUpdate() {
+    auto& w = m_wiz;
+    if (!w.hwnd) return;
+    auto chosen = [&](const DiskInfo& d) { return d.number == w.disk.number && d.instanceId == w.disk.instanceId; };
+    if ((w.step == WizVolume || w.step == WizAccess) &&
+        std::none_of(m_rows.begin(), m_rows.end(), [&](const Row& r) { return r.kind == Row::Volume && r.disk >= 0 && chosen(m_disks[r.disk]); })) {
+        wizardGo(WizDisk);
+        return;
+    }
+
+    // The suggested answer is the largest Linux volume that is not connected yet
+    static const wchar_t* const kLinux[] = { L"luks", L"lvm", L"ext", L"xfs", L"btrfs" };
+    const bool noWsl = m_scanned && m_distros.empty();
+    int sel = 0;
+    uint64_t largest = 0;
+    w.rows.clear();
+    if (w.step == WizAccess) {
+        w.rows = { {Row::Volume, tr(S_WIZ_READ), tr(S_WIZ_READ_TEXT)}, {Row::Volume, tr(S_WIZ_WRITE), tr(S_WIZ_WRITE_TEXT)} };
+        w.rows[0].icon = L"\uE890";  // an eye and a pencil
+        w.rows[1].icon = L"\uE70F";
+    } else if (w.step < WizAccess && !noWsl) {
+        const Row* disk = nullptr;
+        for (auto& r : m_rows) {
+            if (r.kind == Row::Disk) disk = &r;
+            if (r.kind != Row::Volume || r.disk < 0) continue;
+            const DiskInfo& d = m_disks[r.disk];
+            if (w.step == WizVolume && !chosen(d)) continue;
+            if (w.step == WizVolume || w.rows.empty() || w.rows.back().disk != r.disk) w.rows.push_back(w.step == WizVolume ? r : *disk);
+            const uint64_t size = r.part >= 0 ? d.partitions[r.part].sizeBytes : d.sizeBytes;
+            const bool isLinux = std::any_of(std::begin(kLinux), std::end(kLinux), [&](auto t) { return r.badge.rfind(t, 0) == 0; });
+            if (isLinux && r.mountPoint.empty() && size > largest) { largest = size; sel = (int)w.rows.size() - 1; }
+        }
+    }
+    const bool asks = w.step <= WizAccess;
+    if (asks)
+        for (int i = 0; i < (int)w.rows.size(); i++) if (rowKey(w.rows[i]) == w.picked[w.step]) sel = i;
+
+    std::wstring title, text, next, back;
+    const wchar_t* release = tr(w.disk.busType == L"USB" ? S_EJECT : S_DISCONNECT);
+    switch (w.step) {
+    case WizDisk:
+        title = tr(noWsl ? S_T_WSL_MISSING : S_WIZ_DISK);
+        text = tr(noWsl ? S_WSL_MISSING_BODY : !w.rows.empty() ? S_WIZ_DISK_TEXT : m_scanFailed ? S_STATUS_SCAN_FAILED
+                  : m_scanned ? S_WIZ_DISK_TEXT : S_STATUS_REFRESHING);
+        next = tr(w.rows.empty() ? S_REFRESH : S_WIZ_NEXT);
+        break;
+    case WizVolume: title = tr(S_WIZ_VOLUME); text = tr(S_WIZ_UNSURE); next = tr(S_WIZ_NEXT); back = tr(S_WIZ_BACK); break;
+    case WizAccess: title = tr(S_WIZ_ACCESS); text = tr(S_WIZ_UNSURE); next = tr(S_CONNECT); back = tr(S_WIZ_BACK); break;
+    case WizWork:
+        title = tr(w.connecting ? S_STATUS_CONNECTING : S_STATUS_DISCONNECTING);
+        if (w.connecting) text = tr(S_WIZ_WAIT);
+        break;
+    case WizDone:
+        title = tr(S_WIZ_DONE);
+        text = trf(S_WIZ_DONE_OPEN, tr(S_OPEN)) + L"\n\n" + trf(S_WIZ_DONE_EJECT, release) + L"\n\n" + w.result;
+        next = tr(S_OPEN);
+        back = release;
+        break;
+    case WizEnd: title = w.result; break;
+    case WizFailed:
+        title = tr(w.result.empty() ? S_STATUS_CANCELLED : S_T_ERROR);
+        text = w.result;
+        back = tr(S_WIZ_BACK);
+        break;
+    }
+
+    auto place = [&](int id, const std::wstring& s, int x, int y, int cw, int ch, bool show) {
+        HWND c = GetDlgItem(w.hwnd, id);
+        if (ControlText(c) != s) SetWindowTextW(c, s.c_str());
+        SetWindowPos(c, nullptr, x, y, cw, ch, SWP_NOZORDER | SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+    };
+    const int inner = WIZ_W - 2 * WIZ_PAD, bottom = WIZ_H - WIZ_PAD - Theme::BTN_H;
+    place(IDC_WIZ_STEP, asks ? trf(S_WIZ_STEP, w.step + 1) : L"", WIZ_PAD, 16, inner, 18, asks);
+    place(IDC_WIZ_TITLE, title, WIZ_PAD, 34, inner, 32, true);
+    place(IDC_WIZ_TEXT, text, WIZ_PAD, 72, inner, asks && !noWsl ? 40 : bottom - 90, true);
+    place(IDC_WIZ_PROGRESS, L"", WIZ_PAD, 150, inner, 8, w.step == WizWork);
+    place(IDC_WIZ_LIST, L"", WIZ_PAD, 118, inner, bottom - 118 - WIZ_PAD, asks && !noWsl);
+    int x = WIZ_W - WIZ_PAD;
+    auto button = [&](int id, const std::wstring& s) {
+        const int cw = max(96, Theme::textWidth(m_font, s.c_str()) + 32);
+        if (!s.empty()) x -= cw;
+        place(id, s, x, bottom, cw, Theme::BTN_H, !s.empty());
+        if (!s.empty()) x -= Theme::GAP;
+    };
+    button(IDCANCEL, tr(S_CLOSE));
+    button(IDOK, noWsl ? L"" : next);
+    button(IDC_WIZ_BACK, back);
+    // Not before it is known what is connected already
+    EnableWindow(GetDlgItem(w.hwnd, IDOK), !asks || (w.rows.empty() ? !m_scanning : m_scanned && !m_busy));
+    if (asks) FillList(GetDlgItem(w.hwnd, IDC_WIZ_LIST), RowTexts(w.rows), sel, 0);
+}
+
+void AppWindow::wizardGo(WizardStep step) {
+    m_wiz.step = step;
+    wizardUpdate();
+    for (int id : { IDC_WIZ_LIST, IDOK, IDC_WIZ_BACK, IDCANCEL }) {
+        HWND c = GetDlgItem(m_wiz.hwnd, id);
+        if (!(GetWindowLongW(c, GWL_STYLE) & WS_VISIBLE) || !IsWindowEnabled(c)) continue;
+        SendMessageW(m_wiz.hwnd, WM_NEXTDLGCTL, (WPARAM)c, TRUE);
+        break;
+    }
+}
+
+void AppWindow::wizardNext() {
+    auto& w = m_wiz;
+    if (w.step <= WizAccess) {
+        if (w.rows.empty()) { scan(); wizardUpdate(); return; }
+        const int sel = (int)SendDlgItemMessageW(w.hwnd, IDC_WIZ_LIST, LB_GETCURSEL, 0, 0);
+        if (sel < 0 || !m_scanned || m_busy) return;
+        const Row r = w.rows[sel];
+        w.picked[w.step] = rowKey(r);
+        if (w.step == WizDisk) {
+            w.disk = m_disks[r.disk];
+            wizardGo(WizVolume);
+        } else if (w.step == WizVolume) {
+            w.disk = m_disks[r.disk];
+            w.part = r.part >= 0 ? w.disk.partitions[r.part] : PartitionInfo{};
+            w.distro = r.distro;
+            w.mountPoint = r.mountPoint;
+            w.result = r.detail;
+            w.picked[WizAccess].clear();  // read only is suggested for every volume anew
+            wizardGo(r.mountPoint.empty() ? WizAccess : WizDone);
+        } else {
+            MountOptions o;
+            o.distro = w.distro = ControlText(m_comboDistro);
+            o.mountPoint = w.mountPoint = AutoMountPoint(w.disk, w.part);
+            o.readOnly = sel == 0;
+            w.connecting = true;
+            connect(w.disk, w.part, o, false);
+            wizardGo(WizWork);
+        }
+    } else if (w.step == WizDone) {
+        m_ops.openInExplorer(w.distro, w.mountPoint);
+    } else if (w.step == WizFailed) {
+        wizardBack();
+    } else if (w.step == WizEnd) {
+        EndDialog(w.hwnd, IDOK);
+    }
+}
+
+void AppWindow::wizardBack() {
+    auto& w = m_wiz;
+    const DiskInfo disk = w.disk;
+    const uint64_t offset = w.part.offset;
+    auto ours = [=](const MountedVolume& v) { return v.diskNumber == disk.number && v.partOffset == offset; };
+    if (w.step == WizDone) {  // the button says Disconnect here, or Eject
+        w.connecting = false;
+        runOp(tr(S_STATUS_DISCONNECTING), [this, disk, ours](std::wstring& msg) {
+            if (disk.busType == L"USB") return m_ops.eject(disk, msg);
+            msg = tr(S_OP_VOL_UNMOUNTED);
+            for (auto& v : m_ops.mounted()) if (ours(v) && !m_ops.disconnect(v.distro, v.mountPoint, msg)) return false;
+            return true;
+        });
+        wizardGo(WizWork);
+    } else if (w.step == WizFailed) {
+        const auto mounted = m_ops.mounted();
+        wizardGo(w.connecting ? WizAccess : std::any_of(mounted.begin(), mounted.end(), ours) ? WizDone : WizDisk);
+    } else if (w.step == WizVolume || w.step == WizAccess) {
+        wizardGo(w.step == WizAccess ? WizVolume : WizDisk);
+    }
+}
+
+void AppWindow::drawWizardRow(DRAWITEMSTRUCT* dis) {
+    if (dis->itemID >= m_wiz.rows.size()) return;
+    const auto& p = Theme::palette();
+    const bool on = dis->itemState & ODS_SELECTED;
+    RECT rc = dis->rcItem;
+    FillRect(dis->hDC, &rc, Theme::windowBrush());
+    InflateRect(&rc, 0, -4);
+    FillRound(dis->hDC, rc, p.surface, on ? p.accent : p.border);
+    if (on) {
+        RECT in = rc;
+        InflateRect(&in, -1, -1);
+        FillRound(dis->hDC, in, p.surface, p.accent);
+    }
+    rc.left += Theme::MARGIN;
+    drawRowText(dis->hDC, m_wiz.rows[dis->itemID], rc, rc.right - Theme::MARGIN);
+}
+
+INT_PTR CALLBACK AppWindow::WizardDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* self = (AppWindow*)GetWindowLongPtrW(hDlg, DWLP_USER);
+    switch (msg) {
+    case WM_INITDIALOG:
+        SetWindowLongPtrW(hDlg, DWLP_USER, (LONG_PTR)lp);
+        ((AppWindow*)lp)->wizardInit(hDlg);
+        return FALSE;  // the focus is set already
+    case WM_DRAWITEM:
+        self->drawWizardRow((DRAWITEMSTRUCT*)lp);
+        return TRUE;
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case IDC_WIZ_LIST:
+            if (HIWORD(wp) == LBN_DBLCLK) self->wizardNext();
+            if (HIWORD(wp) == LBN_SELCHANGE)
+                self->m_wiz.picked[self->m_wiz.step] = self->rowKey(self->m_wiz.rows[SendMessageW((HWND)lp, LB_GETCURSEL, 0, 0)]);
+            return TRUE;
+        case IDOK:         self->wizardNext(); return TRUE;
+        case IDC_WIZ_BACK: self->wizardBack(); return TRUE;
+        case IDCANCEL:     EndDialog(hDlg, IDCANCEL); return TRUE;  // a running operation goes on in the main window
+        }
+        break;
+    case WM_CTLCOLORDLG: case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN: case WM_CTLCOLORLISTBOX: {
+        const INT_PTR brush = (INT_PTR)Theme::dlgCtlColor((HDC)wp, WM_CTLCOLORSTATIC);
+        if ((HWND)lp == GetDlgItem(hDlg, IDC_WIZ_STEP)) SetTextColor((HDC)wp, Theme::palette().hint);
+        return brush;
+    }
+    }
+    return FALSE;
 }
 
 // ── LUKS key ─────────────────────────────────────────────
@@ -1008,7 +1326,7 @@ static bool ReadKeyFile(HWND owner, std::string& key) {
     }
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
     if (got == 0 || got != key.size()) {
-        MessageBoxW(owner, tr(S_KEYFILE_FAILED), tr(S_T_ERROR), MB_ICONERROR);
+        Theme::messageBox(owner, tr(S_KEYFILE_FAILED), tr(S_T_ERROR), MB_ICONERROR);
         return false;
     }
     return true;
@@ -1025,6 +1343,7 @@ INT_PTR CALLBACK AppWindow::PasswordDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
         SetDlgItemTextW(hDlg, IDC_BTN_KEYFILE, tr(S_LUKS_KEYFILE));
         SetDlgItemTextW(hDlg, IDOK, tr(S_BTN_OK));
         SetDlgItemTextW(hDlg, IDCANCEL, tr(S_CANCEL));
+        ReadLeftToRight(GetDlgItem(hDlg, IDC_EDIT_PWD_INPUT));
         SendDlgItemMessageW(hDlg, IDC_EDIT_PWD_INPUT, EM_SETLIMITTEXT, 512, 0);  // the limit of cryptsetup
         ThemeDialog(hDlg);
         return TRUE;

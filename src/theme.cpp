@@ -138,6 +138,10 @@ void applyControl(HWND ctrl, bool isInput) {
     SetWindowTheme(ctrl, isInput ? L"DarkMode_CFD" : L"DarkMode_Explorer", nullptr);
 }
 
+int messageBox(HWND owner, const wchar_t* text, const wchar_t* title, UINT flags) {
+    return MessageBoxW(owner, text, title, flags | (rtl() ? MB_RTLREADING | MB_RIGHT : 0));
+}
+
 HBRUSH dlgCtlColor(HDC hdc, UINT msg) {
     const Palette& p = palette();
     switch (msg) {

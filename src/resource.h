@@ -3,8 +3,8 @@
 #define IDI_APP                  1
 
 // Shown in the settings window and in the properties of the exe: change both for a release
-#define APP_VERSION              "1.3.0"
-#define APP_VERSION_NUM          1,3,0,0
+#define APP_VERSION              "1.4.0"
+#define APP_VERSION_NUM          1,4,0,0
 #define APP_AUTHOR               "Ildar Latypov"
 #define APP_URL                  "https://github.com/varmtlys/wslpm"
 
@@ -17,6 +17,7 @@
 #define IDC_BTN_COMPACT          1052
 #define IDC_PROGRESS             1053
 #define IDC_BTN_SETTINGS         1054
+#define IDC_BTN_WIZARD           1055
 
 // Connect options
 #define IDC_CHECK_READONLY       1035
@@ -59,6 +60,15 @@
 #define IDC_COMBO_THEME          2204
 #define IDC_LBL_ABOUT            2205
 #define IDC_LINK_ABOUT           2206
+
+// Wizard
+#define IDD_DIALOG_WIZARD        2300
+#define IDC_WIZ_STEP             2301
+#define IDC_WIZ_TITLE            2302
+#define IDC_WIZ_TEXT             2303
+#define IDC_WIZ_LIST             2304
+#define IDC_WIZ_PROGRESS         2305
+#define IDC_WIZ_BACK             2306
 
 #define IDT_RESCAN               1
 
