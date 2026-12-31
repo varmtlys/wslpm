@@ -1184,7 +1184,10 @@ void AppWindow::wizardUpdate() {
     button(IDC_WIZ_BACK, back);
     // Not before it is known what is connected already
     EnableWindow(GetDlgItem(w.hwnd, IDOK), !asks || (w.rows.empty() ? !m_scanning : m_scanned && !m_busy));
-    if (asks) FillList(GetDlgItem(w.hwnd, IDC_WIZ_LIST), RowTexts(w.rows), sel, 0);
+    if (asks) {
+        FillList(GetDlgItem(w.hwnd, IDC_WIZ_LIST), RowTexts(w.rows), sel, 0);
+        SendDlgItemMessageW(w.hwnd, IDC_WIZ_LIST, LB_SETCURSEL, sel, 0);  // scrolls to it
+    }
 }
 
 void AppWindow::wizardGo(WizardStep step) {
