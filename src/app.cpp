@@ -1044,7 +1044,9 @@ INT_PTR CALLBACK AppWindow::PasswordDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
             wchar_t buf[513];
             const UINT n = GetDlgItemTextW(hDlg, IDC_EDIT_PWD_INPUT, buf, 513);
             if (n == 0) return TRUE;
-            req->key = WSLBridge::WideToUTF8(std::wstring(buf, n));
+            std::wstring typed(buf, n);
+            req->key = WSLBridge::WideToUTF8(typed);
+            SecureZeroMemory(typed.data(), typed.size() * sizeof(wchar_t));
             SecureZeroMemory(buf, sizeof(buf));
             SetDlgItemTextW(hDlg, IDC_EDIT_PWD_INPUT, L"");
             EndDialog(hDlg, IDOK);

@@ -130,7 +130,6 @@ CommandResult WSLBridge::RunProcess(const std::wstring& commandLine,
 
     // Write stdin
     if (hInW && !stdinData.empty()) {
-        log(L"< Sending stdin: " + std::to_wstring(stdinData.size()) + L" bytes");
         DWORD written;
         WriteFile(hInW, stdinData.c_str(), (DWORD)stdinData.size(), &written, nullptr);
         CloseHandle(hInW);
@@ -244,10 +243,20 @@ CommandResult WSLBridge::runWSL(const std::wstring& script, const std::wstring& 
     log(L"# " + script);
     // The braces make sh read the whole script before it runs anything, so a command
     // that reads its stdin cannot swallow the rest of it.
-    std::wstring body = L"{\n" + script + L"\n} </dev/null\n";
-    if (!secret.empty())
-        body = L"printf %s '" + Base64Encode(secret.data(), secret.size()) + L"' | base64 -d | {\n" + script + L"\n}\n";
-    return RunProcess(rootShell(distro), timeoutMs, WideToUTF8(body), OutEnc::UTF8);
+    std::string body = WideToUTF8(L"{\n" + script + L"\n} </dev/null\n");
+    if (!secret.empty()) {
+        std::wstring encoded = Base64Encode(secret.data(), secret.size());
+        std::string bytes = WideToUTF8(encoded);
+        const std::string rest = WideToUTF8(L"' | base64 -d | {\n" + script + L"\n}\n");
+        body.reserve(16 + bytes.size() + rest.size());  // growing would leave copies of the secret behind
+        body = "printf %s '";
+        body.append(bytes).append(rest);
+        SecureZeroMemory(encoded.data(), encoded.size() * sizeof(wchar_t));
+        SecureZeroMemory(bytes.data(), bytes.size());
+    }
+    auto result = RunProcess(rootShell(distro), timeoutMs, body, OutEnc::UTF8);
+    SecureZeroMemory(body.data(), body.size());
+    return result;
 }
 
 void WSLBridge::startDetached(const std::wstring& script, const std::wstring& distro) {
