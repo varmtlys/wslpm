@@ -34,8 +34,14 @@ static std::vector<std::wstring> split(const std::wstring& s, wchar_t sep) {
     return parts;
 }
 
+static std::wstring lastLine(const std::wstring& out) {
+    const std::wstring s = trimmed(out);
+    return trimmed(s.substr(s.rfind(L'\n') + 1));
+}
+
 // What a failed command had to say, short enough for a message box
 static std::wstring failureText(const CommandResult& r) {
+    if (r.timedOut) return tr(S_OP_TIMED_OUT);
     std::wstring s = trimmed(r.output.empty() ? r.error : r.output);
     if (s.empty()) return trf(S_OP_EXIT_CODE, r.exitCode);
     return s.size() > 600 ? L"..." + s.substr(s.size() - 600) : s;
@@ -90,15 +96,41 @@ std::wstring fsFromBytes(const unsigned char* b, size_t n) {
     return L"";
 }
 
-std::wstring fsFromBlkid(const std::wstring& out) {
-    const std::wstring key = L" TYPE=\"";  // the space keeps PTTYPE and SEC_TYPE out
-    size_t a = out.find(key);
+std::wstring labelFromBytes(const std::wstring& fs, const unsigned char* b, size_t n) {
+    size_t at = 0, len = 0;
+    if (fs == L"ext4")  { at = 1024 + 120; len = 16; }
+    if (fs == L"xfs")   { at = 108; len = 12; }
+    if (fs == L"btrfs") { at = 0x10000 + 299; len = 256; }
+    if (fs == L"luks" && n > 7 && b[7] == 2) { at = 24; len = 48; }  // the first version has none
+    if (at + len > n) return L"";
+    wchar_t text[256];
+    const int size = MultiByteToWideChar(CP_UTF8, 0, (const char*)b + at, (int)strnlen((const char*)b + at, len), text, 256);
+    return std::wstring(text, size);
+}
+
+std::wstring blkidValue(const std::wstring& out, const std::wstring& key) {
+    const std::wstring start = L" " + key + L"=\"";  // the space keeps PTTYPE and PARTLABEL out
+    size_t a = out.find(start);
     if (a == std::wstring::npos) return L"";
-    a += key.size();
-    const std::wstring t = out.substr(a, out.find(L'"', a) - a);
+    a += start.size();
+    return out.substr(a, out.find(L'"', a) - a);
+}
+
+std::wstring fsFromBlkid(const std::wstring& out) {
+    const std::wstring t = blkidValue(out, L"TYPE");
     if (t == L"crypto_LUKS") return L"luks";
     if (t == L"LVM2_member") return L"lvm";
     return t;
+}
+
+std::wstring cleanMountPoint(const std::wstring& path) {
+    if (path.empty() || path[0] != L'/' || path.find_first_of(L" \t\r\n\\\"'#") != std::wstring::npos) return L"";
+    std::wstring clean;
+    for (auto& part : split(path, L'/')) {
+        if (part == L"..") return L"";
+        if (!part.empty() && part != L".") clean += L"/" + part;
+    }
+    return clean;
 }
 
 std::wstring instanceIdFromPath(const std::wstring& path) {
@@ -165,19 +197,19 @@ bool parseMountLine(const std::wstring& line, MountedVolume& v, std::wstring& ba
 
 // ── Disk discovery ───────────────────────────────────────
 
-// Empty when the disk cannot be read, e.g. while it is attached to WSL
-static std::wstring readFs(HANDLE disk, uint64_t offset) {
+// Leaves both empty when the disk cannot be read, e.g. while it is attached to WSL
+static void readHead(HANDLE disk, uint64_t offset, std::wstring& fs, std::wstring& label) {
     std::vector<unsigned char> buf(kHeadBytes);
     LARGE_INTEGER pos; pos.QuadPart = (LONGLONG)offset;
     DWORD got = 0;
     if (disk == INVALID_HANDLE_VALUE || !SetFilePointerEx(disk, pos, nullptr, FILE_BEGIN) ||
         !ReadFile(disk, buf.data(), (DWORD)buf.size(), &got, nullptr))
-        return L"";
-    return fsFromBytes(buf.data(), got);
+        return;
+    fs = fsFromBytes(buf.data(), got);
+    label = labelFromBytes(fs, buf.data(), got);
 }
 
-std::vector<DiskInfo> Operations::getPhysicalDisks() {
-    std::vector<DiskInfo> disks;
+bool Operations::getPhysicalDisks(std::vector<DiskInfo>& disks) {
     auto r = bridge.runPowerShell(
         L"Get-Disk | ForEach-Object {"
         L"  $d=$_; $pp=Get-Partition -DiskNumber $d.Number -EA SilentlyContinue;"
@@ -186,8 +218,8 @@ std::vector<DiskInfo> Operations::getPhysicalDisks() {
         L"  }) -join ';'};"
         L"  \"$($d.Number)\t$($d.FriendlyName)\t$($d.Size)\t$($d.BusType)\t"
         L"$($d.Path)\t$($d.IsSystem)\t$($d.IsBoot)\t$($d.IsOffline)\t$pi\""
-        L"}", 15000);
-    if (!r.success()) return disks;
+        L"}");
+    if (!r.success()) return false;
 
     for (auto& line : split(r.output, L'\n')) {
         auto cols = split(trimmed(line), L'\t');
@@ -222,13 +254,13 @@ std::vector<DiskInfo> Operations::getPhysicalDisks() {
         if (!d.isSystem && !d.isBoot) {
             HANDLE h = CreateFileW(physicalDrive(d.number).c_str(), GENERIC_READ,
                                    FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-            for (auto& p : d.partitions) p.fs = readFs(h, p.offset);
-            if (d.partitions.empty()) d.fs = readFs(h, 0);
+            for (auto& p : d.partitions) readHead(h, p.offset, p.fs, p.label);
+            if (d.partitions.empty()) readHead(h, 0, d.fs, d.label);
             if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
         }
         disks.push_back(std::move(d));
     }
-    return disks;
+    return true;
 }
 
 // ── Attach / release ─────────────────────────────────────
@@ -263,7 +295,7 @@ void Operations::findAttached(std::vector<DiskInfo>& disks, const std::wstring& 
         if (!candidate(d)) continue;
         auto known = m_attached.find(d.number);
         if (known != m_attached.end()) {
-            auto dev = devices.find(known->second);
+            auto dev = devices.find(known->second.device);
             if (dev == devices.end() || !sameSize(dev->second, d.sizeBytes)) { m_attached.erase(known); known = m_attached.end(); }
         }
         if (known == m_attached.end()) {
@@ -272,10 +304,10 @@ void Operations::findAttached(std::vector<DiskInfo>& disks, const std::wstring& 
             });
             const std::wstring name = twins == 1 ? pickDevice({}, devices, d.sizeBytes, false) : L"";
             if (name.empty()) continue;
-            known = m_attached.emplace(d.number, name).first;
+            known = m_attached.emplace(d.number, Attached{name, d.instanceId}).first;
         }
 
-        const std::wstring& base = known->second;
+        const std::wstring& base = known->second.device;
         auto r = bridge.runWSL(L"for p in /sys/block/" + base + L" /sys/block/" + base + L"/" + base + L"*; do n=${p##*/};"
                                L" echo \"$(cat $p/partition 2>/dev/null || echo 0) $(cat $p/start 2>/dev/null || echo 0)"
                                L" $(cat $p/size) $({ " + probe(L"/dev/$n") + L"; } | tr '\\n' ' ')\"; done", distro);
@@ -289,9 +321,10 @@ void Operations::findAttached(std::vector<DiskInfo>& disks, const std::wstring& 
             p.offset *= 512;
             p.sizeBytes *= 512;
             p.fs = fsFromBlkid(rest);
-            if (p.number == 0) { d.fs = p.fs; continue; }
+            p.label = blkidValue(rest, L"LABEL");
+            if (p.number == 0) { d.fs = p.fs; d.label = p.label; continue; }
             if (ask) d.partitions.push_back(p);
-            for (auto& w : d.partitions) if (w.offset == p.offset && w.fs.empty()) w.fs = p.fs;
+            for (auto& w : d.partitions) if (w.offset == p.offset && w.fs.empty()) { w.fs = p.fs; w.label = p.label; }
         }
         std::sort(d.partitions.begin(), d.partitions.end(), [](const PartitionInfo& a, const PartitionInfo& b) { return a.offset < b.offset; });
     }
@@ -303,8 +336,8 @@ std::wstring Operations::attachDisk(const DiskInfo& disk, const std::wstring& di
     const auto before = blockDevices(distro);
     auto known = m_attached.find(disk.number);
     if (known != m_attached.end()) {
-        auto dev = before.find(known->second);
-        if (dev != before.end() && sameSize(dev->second, disk.sizeBytes)) return known->second;
+        auto dev = before.find(known->second.device);
+        if (dev != before.end() && sameSize(dev->second, disk.sizeBytes)) return known->second.device;
         m_attached.erase(known);
     }
 
@@ -324,7 +357,7 @@ std::wstring Operations::attachDisk(const DiskInfo& disk, const std::wstring& di
         if (i) Sleep(200);
         const std::wstring name = pickDevice(before, blockDevices(distro), disk.sizeBytes, !already);
         if (!name.empty()) {
-            m_attached[disk.number] = name;
+            m_attached[disk.number] = {name, disk.instanceId};
             return name;
         }
         if (already) break;
@@ -351,7 +384,7 @@ std::wstring Operations::partitionDevice(const std::wstring& base, uint64_t offs
         L" [ \"$(cat $p/start 2>/dev/null)\" = " + std::to_wstring(offset / 512) + L" ] && echo ${p##*/}; done; true";
     for (int i = 0; i < 15; i++) {
         if (i) Sleep(200);
-        const std::wstring name = trimmed(bridge.runWSL(script, distro).output);
+        const std::wstring name = lastLine(bridge.runWSL(script, distro).output);
         if (name.rfind(base, 0) == 0) return L"/dev/" + name;
     }
     return L"";
@@ -391,6 +424,14 @@ bool Operations::connect(const DiskInfo& disk, const PartitionInfo& part, const 
             return false;
         }
 
+    std::wstring drives;
+    for (auto& p : disk.partitions) if (!p.letter.empty()) drives += (drives.empty() ? L"" : L", ") + p.letter + L":";
+    if (!drives.empty() && !disk.isOffline && !m_attached.count(disk.number) &&
+        !confirm(trf(S_DISK_LEAVES_WINDOWS, drives.c_str()), false)) {
+        msg.clear();
+        return false;
+    }
+
     const std::wstring base = attachDisk(disk, o.distro, msg);
     if (base.empty()) return false;
 
@@ -411,6 +452,17 @@ bool Operations::connect(const DiskInfo& disk, const PartitionInfo& part, const 
     return ok;
 }
 
+static std::wstring mountOptions(const std::wstring& fs, bool readOnly, const std::wstring& uid) {
+    std::wstring o = readOnly ? L"ro" : L"rw";
+    // After an unclean shutdown even a read-only mount replays the journal, and that is a write
+    if (readOnly && (fs == L"ext4" || fs == L"ext3")) o += L",noload";
+    if (readOnly && fs == L"xfs") o += L",norecovery";
+    if (readOnly && fs == L"btrfs") o += L",rescue=nologreplay";
+    // Without owners of their own the files would all be root's, and Explorer comes as the default user
+    if (!uid.empty()) o += L",uid=" + uid;
+    return o;
+}
+
 bool Operations::mountDevice(const std::wstring& device, const std::wstring& mountPoint, const std::wstring& type,
                              MountedVolume v, std::wstring& msg) {
     std::wstring fs = type.empty() ? detectType(device, v.distro) : type;
@@ -418,12 +470,16 @@ bool Operations::mountDevice(const std::wstring& device, const std::wstring& mou
     if (fs == L"luks") return mountLuks(device, mountPoint, v, msg);
     if (fs == L"lvm") return mountLvm(device, mountPoint, v, msg);
 
+    constexpr int kNotEmpty = 99;
+    const std::wstring dir = q(mountPoint);
+    const std::wstring uid = fs == L"ntfs" || fs == L"exfat" || fs == L"vfat" ? bridge.defaultUid(v.distro) : L"";
     auto mount = [&](const std::wstring& driver, bool readOnly) {
-        return bridge.runWSL(L"mkdir -p " + q(mountPoint) + L" && mount" +
-                             (driver.empty() ? L"" : L" -t " + q(driver)) + (readOnly ? L" -o ro " : L" ") +
-                             q(device) + L" " + q(mountPoint), v.distro, 60000);
+        return bridge.runWSL(L"mkdir -p " + dir + L" && { [ -z \"$(ls -A " + dir + L")\" ] || exit " + std::to_wstring(kNotEmpty) +
+                             L"; } && mount" + (driver.empty() ? L"" : L" -t " + q(driver)) + L" -o " +
+                             mountOptions(fs, readOnly, uid) + L" " + q(device) + L" " + dir, v.distro);
     };
     auto r = mount(fs == L"ntfs" ? L"ntfs3" : fs, v.readOnly);
+    if (r.exitCode == kNotEmpty) { msg = trf(S_OP_FOLDER_NOT_EMPTY, mountPoint.c_str()); return false; }
     msg = trf(S_OP_MOUNTED_AT, mountPoint.c_str());
     if (!r.success() && fs == L"ntfs") {
         // Kernels without ntfs3 still have the old driver, which only reads
@@ -450,15 +506,14 @@ bool Operations::mountLuks(const std::wstring& device, const std::wstring& mount
     auto id = bridge.runWSL(L"cryptsetup luksUUID " + q(device), v.distro);
     if (!id.success()) { msg = trf(S_OP_CRYPTSETUP_ERROR, failureText(id).c_str()); return false; }
     // Named after the container, so that one left open is never taken for another
-    auto lines = split(trimmed(id.output), L'\n');
-    const std::wstring name = L"luks-" + trimmed(lines.back());
+    const std::wstring name = L"luks-" + lastLine(id.output);
     const std::wstring close = L"cryptsetup luksClose " + q(name);
     bridge.runWSL(L"[ ! -e /dev/mapper/" + name + L" ] || " + close, v.distro);
 
     for (bool retry = false;; retry = true) {
         std::string key;
         if (!askKey(retry, key)) { msg.clear(); return false; }
-        auto r = bridge.runWSL(L"cryptsetup luksOpen --key-file=- " + q(device) + L" " + q(name), v.distro, 120000, key);
+        auto r = bridge.runWSL(L"cryptsetup luksOpen --key-file=- " + q(device) + L" " + q(name), v.distro, kTimeLimit, key);
         SecureZeroMemory(key.data(), key.size());
         if (r.success()) break;
         if (r.exitCode == 2) continue;  // cryptsetup: no key available with this passphrase
@@ -473,14 +528,14 @@ bool Operations::mountLuks(const std::wstring& device, const std::wstring& mount
 
 bool Operations::mountLvm(const std::wstring& device, const std::wstring& mountPoint, MountedVolume v, std::wstring& msg) {
     if (!ensureTool(L"vgchange", L"lvm2", v.distro, msg)) return false;
-    const std::wstring vg = trimmed(bridge.runWSL(
+    const std::wstring vg = lastLine(bridge.runWSL(
         L"pvscan --cache >/dev/null 2>&1; pvs --noheadings -o vg_name " + q(device) + L" 2>/dev/null", v.distro).output);
     if (vg.empty()) { msg = tr(S_OP_VG_NOT_FOUND); return false; }
 
     const std::wstring close = L"vgchange -an " + q(vg);
     auto r = bridge.runWSL(L"vgchange -ay " + q(vg) + L" >/dev/null 2>&1; vgscan --mknodes >/dev/null 2>&1;"
                            L" lvs --noheadings --separator '|' -o lv_name,lv_dm_path " + q(vg) + L" 2>/dev/null",
-                           v.distro, 60000);
+                           v.distro);
     struct LV { std::wstring name, path, fs; };
     std::vector<LV> lvs;
     for (auto& line : split(r.output, L'\n')) {
@@ -528,7 +583,14 @@ done < /proc/mounts)sh";
 
 int Operations::syncMounts(std::vector<DiskInfo>& disks) {
     std::lock_guard<std::mutex> op(m_opMtx);
-    const auto old = mounted();
+    auto old = mounted();
+    // A disk that was pulled out leaves its number to the next one, but not its volumes
+    for (auto& d : disks) {
+        auto a = m_attached.find(d.number);
+        if (a == m_attached.end() || d.instanceId.empty() || a->second.instanceId == d.instanceId) continue;
+        m_attached.erase(a);
+        for (auto& v : old) if (v.diskNumber == d.number) v.diskNumber = -1;
+    }
     std::vector<MountedVolume> now;
     int added = 0;
     bool looked = false;
@@ -550,11 +612,11 @@ int Operations::syncMounts(std::vector<DiskInfo>& disks) {
                 return o.distro == distro && o.mountPoint == v.mountPoint;
             });
             if (known != old.end() && known->diskNumber >= 0) { now.push_back(*known); continue; }
-            for (auto& [number, device] : m_attached) if (device == base) v.diskNumber = number;
+            for (auto& [number, a] : m_attached) if (a.device == base) v.diskNumber = number;
             // Everything on a disk from Windows counts. Of the rest, only /mnt can be ours:
             // the others belong to WSL itself.
             const bool shared = v.mountPoint.rfind(L"/mnt/wsl", 0) == 0;
-            if (v.diskNumber < 0 && (shared || v.mountPoint.rfind(L"/mnt/", 0) != 0)) continue;
+            if (v.diskNumber < 0 && known == old.end() && (shared || v.mountPoint.rfind(L"/mnt/", 0) != 0)) continue;
             // What is mounted under /mnt/wsl shows up in every distribution
             if (shared && std::any_of(now.begin(), now.end(), [&](const MountedVolume& m) { return m.mountPoint == v.mountPoint; })) continue;
             now.push_back(v);
@@ -582,15 +644,19 @@ bool Operations::disconnectOne(const std::wstring& distro, const std::wstring& m
     if (v.mountPoint.empty()) return true;
 
     // Never lazily (umount -l): that reports success while files are still being written
-    const std::wstring umount = L"umount " + q(mountPoint);
-    auto r = bridge.runWSL(umount, distro, 300000);  // flushing to a slow drive takes a while
-    if (!r.success()) {
+    std::wstring umount = L"umount " + q(mountPoint);
+    if (mountPoint.rfind(L"/mnt/disk", 0) == 0)  // a folder of our own making, removed unless something is in it
+        umount += L" && { cd /mnt && rmdir -p " + q(mountPoint.substr(5)) + L" 2>/dev/null; true; }";
+    constexpr int kFlushMs = 30 * 60 * 1000;     // everything still in memory goes to the drive first
+    auto r = bridge.runWSL(umount, distro, kFlushMs);
+    if (!r.success() && !r.timedOut) {
         closeExplorerWindows(bridge, uncPath(distro, mountPoint));
-        for (int i = 0; i < 4 && !r.success(); i++) {
+        for (int i = 0; i < 4 && !r.success() && !r.timedOut; i++) {
             Sleep(700);
-            r = bridge.runWSL(umount, distro, 300000);
+            r = bridge.runWSL(umount, distro, kFlushMs);
         }
     }
+    if (r.timedOut) { msg = failureText(r); return false; }
     // grep answers 1 when there is no such line: the volume went away without us
     if (!r.success() && bridge.runWSL(L"grep -qF " + q(L" " + mountPoint + L" ") + L" /proc/mounts", distro).exitCode != 1) {
         msg = trf(S_OP_UMOUNT_BUSY, mountPoint.c_str());
@@ -719,17 +785,35 @@ CommandResult Operations::runDiskpart(const std::wstring& script) {
     std::string ansi(n, 0);
     WideCharToMultiByte(CP_ACP, 0, script.c_str(), (int)script.size(), ansi.data(), n, nullptr, nullptr);
     HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return {-1, L"", tr(S_OP_TEMP_FAILED)};
-    DWORD written;
-    WriteFile(h, ansi.data(), (DWORD)ansi.size(), &written, nullptr);
-    CloseHandle(h);
-    auto r = bridge.RunProcess(WSLBridge::SysExe(L"diskpart.exe") + L" /s \"" + path + L"\"", 1800000, "", OutEnc::OEM, true);
+    DWORD size = 0;
+    if (h != INVALID_HANDLE_VALUE) {
+        WriteFile(h, ansi.data(), (DWORD)ansi.size(), &size, nullptr);
+        CloseHandle(h);
+    }
+    // Held open against changes and read back: diskpart runs elevated, the folder is not protected
+    h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    std::string back(ansi.size() + 1, 0);
+    CommandResult r{-1, L"", tr(S_OP_TEMP_FAILED)};
+    if (h != INVALID_HANDLE_VALUE && ReadFile(h, back.data(), (DWORD)back.size(), &size, nullptr) && back.substr(0, size) == ansi)
+        r = bridge.RunProcess(WSLBridge::SysExe(L"diskpart.exe") + L" /s \"" + path + L"\"", kNoTimeLimit, "", OutEnc::OEM, true);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
     DeleteFileW(path);
     return r;
 }
 
 bool Operations::compact(const WSLImage& img, std::wstring& msg) {
+    // Something may have been connected since the last look, by hand for one
+    std::vector<DiskInfo> disks;
+    getPhysicalDisks(disks);
+    syncMounts(disks);
+    if (!mounted().empty()) { msg = tr(S_COMPACT_NEED_UNMOUNT); return false; }
+
     std::lock_guard<std::mutex> op(m_opMtx);
+    const DWORD attributes = GetFileAttributesW(img.vhdxPath.c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_SPARSE_FILE)) {
+        msg = tr(S_COMPACT_SPARSE);
+        return false;
+    }
     const auto running = bridge.getRunningDistros();
     auto isRunning = [&](const std::wstring& d) { return std::find(running.begin(), running.end(), d) != running.end(); };
     if (std::any_of(running.begin(), running.end(), WSLBridge::isDockerDistro) && !confirm(tr(S_COMPACT_DOCKER), true)) {
@@ -748,7 +832,7 @@ bool Operations::compact(const WSLImage& img, std::wstring& msg) {
     }
 
     bridge.note(L"=== Compact 2/3: shutting down WSL");
-    if (!bridge.runWslExe(L"--shutdown", 60000).success()) { msg = tr(S_OP_SHUTDOWN_FAILED); return false; }
+    if (!bridge.runWslExe(L"--shutdown").success()) { msg = tr(S_OP_SHUTDOWN_FAILED); return false; }
     m_attached.clear();
     Sleep(3000); // give the utility VM time to release the file
 

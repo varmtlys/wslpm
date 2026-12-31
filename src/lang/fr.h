@@ -52,6 +52,7 @@ const wchar_t* const kFr[] = {
     L"Compactage de '%s' (%s)...",
     L"Annulé",
     L"Montages restaurés de la session précédente : %d",
+    L"Impossible de lire la liste des disques. Cliquez sur « Actualiser » pour réessayer",
 
     // message box titles
     L"Erreur",
@@ -70,20 +71,26 @@ const wchar_t* const kFr[] = {
     L"Le point de montage %s est déjà utilisé",
     L"Saisissez le mot de passe pour déverrouiller le conteneur LUKS :",
     L"Mot de passe ou clé incorrects. Réessayez :",
+    L"Afficher le mot de passe",
     L"Fichier de clé...",
     L"Impossible de lire le fichier de clé",
     L"Ce volume a besoin de %s, absent de %s.\n\n"
         L"L'installer maintenant ? Une connexion Internet est requise.",
+    L"Windows utilise ce disque : %s.\n\n"
+        L"Le disque entier passe à WSL, et ces lecteurs disparaissent de Windows jusqu'à la déconnexion du volume.\n\n"
+        L"Continuer ?",
     L"Des volumes sont encore connectés.\n\n"
         L"Oui — les déconnecter et quitter\n"
         L"Non — les laisser connectés et quitter",
     L"Une opération est encore en cours.\n\n"
         L"Fermer la fenêtre dès qu'elle est terminée ?",
+    L"Des volumes sont connectés en écriture. Déconnectez-les d'abord, sinon des données peuvent être perdues.",
     L"Déconnectez d'abord tous les volumes : le compactage arrête complètement WSL.",
     L"Docker Desktop est en cours d'exécution et il se trouve dans WSL.\n\n"
         L"Le compactage arrête WSL : tous les conteneurs s'arrêteront et Docker peut garder son image occupée. Il vaut mieux quitter Docker Desktop d'abord.\n\n"
         L"Arrêter les conteneurs et continuer ?",
     L"Aucune image WSL trouvée.",
+    L"Cette image est un fichier clairsemé : WSL rend lui-même l'espace libre à Windows, et diskpart ne peut pas la compacter.",
     L"Choisissez une image WSL à compacter (toutes les distributions WSL seront arrêtées) :",
     L"Compacter",
     L"OK",
@@ -103,7 +110,9 @@ const wchar_t* const kFr[] = {
     L"Volume connecté sur %s",
     L"Monté en lecture seule avec l'ancien pilote ntfs (le noyau n'a pas ntfs3)",
     L"Erreur de montage : %s",
+    L"Le dossier %s dans WSL n'est pas vide, et le volume masquerait ses fichiers. Choisissez un autre point de montage sous « Plus d'options ».",
     L"code de sortie %d",
+    L"WSL n'a pas répondu à temps",
     L"Erreur cryptsetup : %s",
     L"Groupe de volumes LVM introuvable",
     L"Aucun volume logique trouvé",

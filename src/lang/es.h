@@ -52,6 +52,7 @@ const wchar_t* const kEs[] = {
     L"Compactando '%s' (%s)...",
     L"Cancelado",
     L"Se recuperaron %d montajes de una sesión anterior",
+    L"No se pudo leer la lista de discos. Pulsa «Actualizar» para reintentarlo",
 
     // message box titles
     L"Error",
@@ -70,20 +71,26 @@ const wchar_t* const kEs[] = {
     L"El punto de montaje %s ya está en uso",
     L"Introduce la contraseña para abrir el contenedor LUKS:",
     L"Contraseña o clave incorrecta. Inténtalo de nuevo:",
+    L"Mostrar contraseña",
     L"Archivo de clave...",
     L"No se pudo leer el archivo de clave",
     L"Este volumen necesita %s, que falta en %s.\n\n"
         L"¿Instalarlo ahora? Se requiere internet.",
+    L"Windows usa este disco: %s.\n\n"
+        L"El disco entero pasa a WSL, y estas unidades desaparecen de Windows hasta que se desconecte el volumen.\n\n"
+        L"¿Continuar?",
     L"Quedan volúmenes conectados.\n\n"
         L"Sí — desconectarlos y salir\n"
         L"No — dejarlos conectados y salir",
     L"Hay una operación en curso.\n\n"
         L"¿Cerrar la ventana en cuanto termine?",
+    L"Hay volúmenes conectados para escritura. Desconéctalos primero o se pueden perder datos.",
     L"Desconecta todos los volúmenes primero: la compactación apaga WSL por completo.",
     L"Docker Desktop está en marcha y vive en WSL.\n\n"
         L"La compactación apaga WSL: todos los contenedores se detendrán y Docker puede mantener su imagen ocupada. Es mejor cerrar Docker Desktop primero.\n\n"
         L"¿Detener los contenedores y continuar?",
     L"No se encontraron imágenes WSL.",
+    L"Esta imagen es un archivo disperso: WSL devuelve por sí solo el espacio libre a Windows, y diskpart no puede compactarla.",
     L"Selecciona la imagen WSL a compactar (todas las distribuciones WSL se apagarán):",
     L"Compactar",
     L"Aceptar",
@@ -103,7 +110,9 @@ const wchar_t* const kEs[] = {
     L"Volumen conectado en %s",
     L"Montado en solo lectura con el controlador ntfs antiguo (el kernel no tiene ntfs3)",
     L"Error de montaje: %s",
+    L"La carpeta %s en WSL no está vacía, y el volumen ocultaría sus archivos. Elige otro punto de montaje en «Más opciones».",
     L"código de salida %d",
+    L"WSL no respondió a tiempo",
     L"error de cryptsetup: %s",
     L"No se encontró el grupo de volúmenes LVM",
     L"No se encontraron volúmenes lógicos",

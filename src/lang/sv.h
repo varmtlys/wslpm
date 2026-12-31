@@ -52,6 +52,7 @@ const wchar_t* const kSv[] = {
     L"Komprimerar '%s' (%s)...",
     L"Avbrutet",
     L"Återställda monteringar från föregående session: %d",
+    L"Det gick inte att läsa listan över diskar. Tryck på \"Uppdatera\" för att försöka igen",
 
     // message box titles
     L"Fel",
@@ -70,20 +71,26 @@ const wchar_t* const kSv[] = {
     L"Monteringspunkten %s används redan",
     L"Ange lösenordet för att låsa upp LUKS-behållaren:",
     L"Fel lösenord eller nyckel. Försök igen:",
+    L"Visa lösenord",
     L"Nyckelfil...",
     L"Det gick inte att läsa nyckelfilen",
     L"Den här volymen behöver %s, som saknas i %s.\n\n"
         L"Installera nu? Internet krävs.",
+    L"Windows använder den här disken: %s.\n\n"
+        L"Hela disken går över till WSL, och de här enheterna försvinner från Windows tills volymen kopplas från.\n\n"
+        L"Fortsätta?",
     L"Några volymer är fortfarande anslutna.\n\n"
         L"Ja — koppla från dem och avsluta\n"
         L"Nej — lämna dem anslutna och avsluta",
     L"En åtgärd pågår fortfarande.\n\n"
         L"Stänga fönstret så snart den är klar?",
+    L"Volymer är anslutna för skrivning. Koppla från dem först, annars kan data gå förlorade.",
     L"Koppla från alla volymer först: komprimeringen stänger av WSL helt.",
     L"Docker Desktop körs och finns i WSL.\n\n"
         L"Komprimeringen stänger av WSL: alla behållare stoppas och Docker kan hålla sin avbildning upptagen. Avsluta helst Docker Desktop först.\n\n"
         L"Stoppa behållarna och fortsätta?",
     L"Inga WSL-avbildningar hittades.",
+    L"Den här avbildningen är en gles fil: WSL lämnar själv tillbaka ledigt utrymme till Windows, och diskpart kan inte komprimera den.",
     L"Välj en WSL-avbildning att komprimera (alla WSL-distributioner stängs av):",
     L"Komprimera",
     L"OK",
@@ -103,7 +110,9 @@ const wchar_t* const kSv[] = {
     L"Volymen är ansluten på %s",
     L"Monterad skrivskyddad med den gamla ntfs-drivrutinen (kärnan saknar ntfs3)",
     L"Monteringsfel: %s",
+    L"Mappen %s i WSL är inte tom, och volymen skulle dölja dess filer. Välj en annan monteringspunkt under \"Fler alternativ\".",
     L"slutkod %d",
+    L"WSL svarade inte i tid",
     L"cryptsetup-fel: %s",
     L"LVM-volymgruppen hittades inte",
     L"Inga logiska volymer hittades",

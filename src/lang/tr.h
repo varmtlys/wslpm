@@ -52,6 +52,7 @@ const wchar_t* const kTr[] = {
     L"'%s' (%s) sıkıştırılıyor...",
     L"İptal edildi",
     L"Önceki oturumdan geri yüklenen bağlamalar: %d",
+    L"Disk listesi okunamadı. Yeniden denemek için \"Yenile\" düğmesine basın",
 
     // message box titles
     L"Hata",
@@ -70,20 +71,26 @@ const wchar_t* const kTr[] = {
     L"%s bağlama noktası zaten kullanımda",
     L"LUKS kapsayıcısının kilidini açmak için parolayı girin:",
     L"Yanlış parola veya anahtar. Yeniden deneyin:",
+    L"Parolayı göster",
     L"Anahtar dosyası...",
     L"Anahtar dosyası okunamadı",
     L"Bu birim için %s gerekiyor, ancak %s içinde yok.\n\n"
         L"Şimdi kurulsun mu? İnternet gereklidir.",
+    L"Windows bu diski kullanıyor: %s.\n\n"
+        L"Diskin tamamı WSL'ye geçer ve birimin bağlantısı kesilene kadar bu sürücüler Windows'ta görünmez.\n\n"
+        L"Devam edilsin mi?",
     L"Bazı birimler hâlâ bağlı.\n\n"
         L"Evet — bağlantılarını kes ve çık\n"
         L"Hayır — bağlı bırak ve çık",
     L"Bir işlem hâlâ sürüyor.\n\n"
         L"Biter bitmez pencere kapatılsın mı?",
+    L"Yazma için bağlı birimler var. Önce bağlantılarını kesin, yoksa veri kaybolabilir.",
     L"Önce tüm birimlerin bağlantısını kesin: sıkıştırma WSL'yi tamamen kapatır.",
     L"Docker Desktop çalışıyor ve WSL içinde yer alıyor.\n\n"
         L"Sıkıştırma WSL'yi kapatır: tüm kapsayıcılar durur ve Docker imajını meşgul tutabilir. Önce Docker Desktop'tan çıkmak daha iyidir.\n\n"
         L"Kapsayıcılar durdurulup devam edilsin mi?",
     L"WSL imajı bulunamadı.",
+    L"Bu imaj seyrek (sparse) bir dosya: WSL boş alanı Windows'a kendisi geri verir ve diskpart onu sıkıştıramaz.",
     L"Sıkıştırılacak WSL imajını seçin (tüm WSL dağıtımları kapatılacak):",
     L"Sıkıştır",
     L"Tamam",
@@ -103,7 +110,9 @@ const wchar_t* const kTr[] = {
     L"Birim bağlandı: %s",
     L"Eski ntfs sürücüsüyle salt okunur bağlandı (çekirdekte ntfs3 yok)",
     L"Bağlama hatası: %s",
+    L"WSL içindeki %s klasörü boş değil ve birim içindeki dosyaları gizlerdi. \"Diğer seçenekler\" altında başka bir bağlama noktası seçin.",
     L"çıkış kodu %d",
+    L"WSL zamanında yanıt vermedi",
     L"cryptsetup hatası: %s",
     L"LVM birim grubu bulunamadı",
     L"Mantıksal birim bulunamadı",

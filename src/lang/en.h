@@ -52,6 +52,7 @@ const wchar_t* const kEn[] = {
     L"Compacting '%s' (%s)...",
     L"Cancelled",
     L"Restored %d mount(s) from a previous session",
+    L"Could not read the list of disks. Press Refresh to try again",
 
     // message box titles
     L"Error",
@@ -70,20 +71,26 @@ const wchar_t* const kEn[] = {
     L"Mount point %s is already in use",
     L"Enter the password to unlock the LUKS container:",
     L"Wrong password or key. Try again:",
+    L"Show password",
     L"Key file...",
     L"Could not read the key file",
     L"This volume needs %s, which is missing in %s.\n\n"
         L"Install it now? The internet is required.",
+    L"Windows uses this disk: %s.\n\n"
+        L"The entire disk goes to WSL, and these drives disappear from Windows until the volume is disconnected.\n\n"
+        L"Continue?",
     L"Some volumes are still connected.\n\n"
         L"Yes — disconnect them and exit\n"
         L"No — leave them connected and exit",
     L"An operation is still running.\n\n"
         L"Close the window as soon as it finishes?",
+    L"Volumes are connected for writing. Disconnect them first, or data may be lost.",
     L"Disconnect all volumes first: compaction shuts down WSL entirely.",
     L"Docker Desktop is running, and it lives in WSL.\n\n"
         L"Compaction shuts WSL down: every container will stop, and Docker may keep its image busy. It is better to quit Docker Desktop first.\n\n"
         L"Stop the containers and continue?",
     L"No WSL images found.",
+    L"This image is sparse: WSL gives the unused space back to Windows by itself, and diskpart cannot compact it.",
     L"Select a WSL image to compact (all WSL distributions will be shut down):",
     L"Compact",
     L"OK",
@@ -103,7 +110,9 @@ const wchar_t* const kEn[] = {
     L"Volume connected at %s",
     L"Mounted read-only with the legacy ntfs driver (the kernel has no ntfs3)",
     L"Mount error: %s",
+    L"The folder %s in WSL is not empty, and the volume would hide its files. Choose another mount point under More options.",
     L"exit code %d",
+    L"WSL did not answer in time",
     L"cryptsetup error: %s",
     L"LVM volume group not found",
     L"No logical volumes found",

@@ -52,6 +52,7 @@ const wchar_t* const kPl[] = {
     L"Zmniejszanie '%s' (%s)...",
     L"Anulowano",
     L"Przywrócone montowania z poprzedniej sesji: %d",
+    L"Nie udało się odczytać listy dysków. Kliknij „Odśwież”, aby spróbować ponownie",
 
     // message box titles
     L"Błąd",
@@ -70,20 +71,26 @@ const wchar_t* const kPl[] = {
     L"Punkt montowania %s jest już używany",
     L"Podaj hasło, aby odblokować kontener LUKS:",
     L"Błędne hasło lub klucz. Spróbuj ponownie:",
+    L"Pokaż hasło",
     L"Plik klucza...",
     L"Nie można odczytać pliku klucza",
     L"Ten wolumin wymaga pakietu %s, którego brakuje w %s.\n\n"
         L"Zainstalować teraz? Wymagany jest internet.",
+    L"Windows używa tego dysku: %s.\n\n"
+        L"Cały dysk przejdzie do WSL, a te litery znikną z Windows do czasu odłączenia woluminu.\n\n"
+        L"Kontynuować?",
     L"Niektóre woluminy są nadal podłączone.\n\n"
         L"Tak — odłącz je i zakończ\n"
         L"Nie — pozostaw je podłączone i zakończ",
     L"Operacja nadal trwa.\n\n"
         L"Zamknąć okno, gdy się zakończy?",
+    L"Podłączone są woluminy do zapisu. Najpierw je odłącz, inaczej dane mogą zostać utracone.",
     L"Najpierw odłącz wszystkie woluminy: zmniejszanie całkowicie wyłącza WSL.",
     L"Docker Desktop działa, a znajduje się w WSL.\n\n"
         L"Zmniejszanie wyłącza WSL: wszystkie kontenery się zatrzymają, a Docker może nadal zajmować swój obraz. Lepiej najpierw zamknąć Docker Desktop.\n\n"
         L"Zatrzymać kontenery i kontynuować?",
     L"Nie znaleziono obrazów WSL.",
+    L"Ten obraz jest plikiem rozrzedzonym: WSL sam oddaje wolne miejsce systemowi Windows, a diskpart nie może go zmniejszyć.",
     L"Wybierz obraz WSL do zmniejszenia (wszystkie dystrybucje WSL zostaną wyłączone):",
     L"Zmniejsz",
     L"OK",
@@ -103,7 +110,9 @@ const wchar_t* const kPl[] = {
     L"Wolumin podłączony w %s",
     L"Zamontowano tylko do odczytu starym sterownikiem ntfs (jądro nie ma ntfs3)",
     L"Błąd montowania: %s",
+    L"Folder %s w WSL nie jest pusty, a wolumin zasłoniłby jego pliki. Wybierz inny punkt montowania w sekcji „Więcej opcji”.",
     L"kod wyjścia %d",
+    L"WSL nie odpowiedział na czas",
     L"Błąd cryptsetup: %s",
     L"Nie znaleziono grupy woluminów LVM",
     L"Nie znaleziono woluminów logicznych",

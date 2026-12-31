@@ -52,6 +52,7 @@ const wchar_t* const kCs[] = {
     L"Zmenšování '%s' (%s)...",
     L"Zrušeno",
     L"Obnovená připojení z minulé relace: %d",
+    L"Seznam disků nelze načíst. Zkuste to znovu tlačítkem „Obnovit“",
 
     // message box titles
     L"Chyba",
@@ -70,20 +71,26 @@ const wchar_t* const kCs[] = {
     L"Přípojný bod %s se už používá",
     L"Zadejte heslo k odemknutí kontejneru LUKS:",
     L"Nesprávné heslo nebo klíč. Zkuste to znovu:",
+    L"Zobrazit heslo",
     L"Soubor s klíčem...",
     L"Soubor s klíčem nelze přečíst",
     L"Tento svazek potřebuje %s, který v %s chybí.\n\n"
         L"Nainstalovat nyní? Je potřeba internet.",
+    L"Windows používá tento disk: %s.\n\n"
+        L"Celý disk přejde do WSL a tyto jednotky zmizí z Windows, dokud svazek neodpojíte.\n\n"
+        L"Pokračovat?",
     L"Některé svazky jsou stále připojené.\n\n"
         L"Ano — odpojit je a ukončit\n"
         L"Ne — nechat je připojené a ukončit",
     L"Operace stále probíhá.\n\n"
         L"Zavřít okno, jakmile skončí?",
+    L"Jsou připojeny svazky pro zápis. Nejprve je odpojte, jinak může dojít ke ztrátě dat.",
     L"Nejprve odpojte všechny svazky: zmenšení WSL úplně vypne.",
     L"Docker Desktop běží a je umístěn ve WSL.\n\n"
         L"Zmenšení vypne WSL: všechny kontejnery se zastaví a Docker může svůj obraz dál používat. Lepší je nejprve Docker Desktop ukončit.\n\n"
         L"Zastavit kontejnery a pokračovat?",
     L"Nebyly nalezeny žádné obrazy WSL.",
+    L"Tento obraz je řídký soubor: WSL vrací volné místo systému Windows samo a diskpart ho zmenšit neumí.",
     L"Vyberte obraz WSL ke zmenšení (všechny distribuce WSL budou vypnuty):",
     L"Zmenšit",
     L"OK",
@@ -103,7 +110,9 @@ const wchar_t* const kCs[] = {
     L"Svazek připojen v %s",
     L"Připojeno jen pro čtení starým ovladačem ntfs (jádro nemá ntfs3)",
     L"Chyba připojení: %s",
+    L"Složka %s ve WSL není prázdná a svazek by zakryl její soubory. Zvolte jiný přípojný bod v části „Další možnosti“.",
     L"návratový kód %d",
+    L"WSL neodpovědělo včas",
     L"Chyba cryptsetup: %s",
     L"Skupina svazků LVM nenalezena",
     L"Nebyly nalezeny žádné logické svazky",

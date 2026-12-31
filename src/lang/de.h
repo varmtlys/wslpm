@@ -52,6 +52,7 @@ const wchar_t* const kDe[] = {
     L"'%s' (%s) wird verkleinert...",
     L"Abgebrochen",
     L"Aus der letzten Sitzung wiederhergestellte Einhängungen: %d",
+    L"Die Liste der Datenträger konnte nicht gelesen werden. Versuchen Sie es mit „Aktualisieren“ erneut",
 
     // message box titles
     L"Fehler",
@@ -70,20 +71,26 @@ const wchar_t* const kDe[] = {
     L"Der Einhängepunkt %s wird bereits verwendet",
     L"Geben Sie das Passwort zum Entsperren des LUKS-Containers ein:",
     L"Falsches Passwort oder falscher Schlüssel. Bitte erneut versuchen:",
+    L"Passwort anzeigen",
     L"Schlüsseldatei...",
     L"Die Schlüsseldatei konnte nicht gelesen werden",
     L"Dieses Volume benötigt %s, das in %s fehlt.\n\n"
         L"Jetzt installieren? Eine Internetverbindung ist erforderlich.",
+    L"Windows verwendet diesen Datenträger: %s.\n\n"
+        L"Der gesamte Datenträger geht an WSL, und diese Laufwerke verschwinden aus Windows, bis das Volume getrennt wird.\n\n"
+        L"Fortfahren?",
     L"Einige Volumes sind noch verbunden.\n\n"
         L"Ja — trennen und beenden\n"
         L"Nein — verbunden lassen und beenden",
     L"Ein Vorgang läuft noch.\n\n"
         L"Das Fenster schließen, sobald er fertig ist?",
+    L"Volumes sind zum Schreiben verbunden. Trennen Sie sie zuerst, sonst können Daten verloren gehen.",
     L"Trennen Sie zuerst alle Volumes: Das Verkleinern beendet WSL vollständig.",
     L"Docker Desktop läuft, und es läuft in WSL.\n\n"
         L"Das Verkleinern beendet WSL: Alle Container werden angehalten, und Docker kann sein Abbild weiter belegen. Beenden Sie Docker Desktop besser vorher.\n\n"
         L"Container anhalten und fortfahren?",
     L"Keine WSL-Abbilder gefunden.",
+    L"Dieses Abbild ist eine Sparse-Datei: WSL gibt freien Platz selbst an Windows zurück, und diskpart kann es nicht verkleinern.",
     L"Wählen Sie ein WSL-Abbild zum Verkleinern (alle WSL-Distributionen werden beendet):",
     L"Verkleinern",
     L"OK",
@@ -103,7 +110,9 @@ const wchar_t* const kDe[] = {
     L"Volume verbunden unter %s",
     L"Schreibgeschützt mit dem alten ntfs-Treiber eingehängt (der Kernel hat kein ntfs3)",
     L"Fehler beim Einhängen: %s",
+    L"Der Ordner %s in WSL ist nicht leer, und das Volume würde seine Dateien verdecken. Wählen Sie unter „Weitere Optionen“ einen anderen Einhängepunkt.",
     L"Exitcode %d",
+    L"WSL hat nicht rechtzeitig geantwortet",
     L"cryptsetup-Fehler: %s",
     L"LVM-Volumegruppe nicht gefunden",
     L"Keine logischen Volumes gefunden",

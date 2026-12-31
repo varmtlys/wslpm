@@ -52,6 +52,7 @@ const wchar_t* const kNl[] = {
     L"'%s' (%s) verkleinen...",
     L"Geannuleerd",
     L"Herstelde koppelingen uit de vorige sessie: %d",
+    L"Kan de lijst met schijven niet lezen. Klik op \"Vernieuwen\" om het opnieuw te proberen",
 
     // message box titles
     L"Fout",
@@ -70,20 +71,26 @@ const wchar_t* const kNl[] = {
     L"Koppelpunt %s is al in gebruik",
     L"Voer het wachtwoord in om de LUKS-container te ontgrendelen:",
     L"Verkeerd wachtwoord of verkeerde sleutel. Probeer opnieuw:",
+    L"Wachtwoord tonen",
     L"Sleutelbestand...",
     L"Kan het sleutelbestand niet lezen",
     L"Dit volume heeft %s nodig, dat ontbreekt in %s.\n\n"
         L"Nu installeren? Internet is vereist.",
+    L"Windows gebruikt deze schijf: %s.\n\n"
+        L"De hele schijf gaat naar WSL en deze stations verdwijnen uit Windows tot het volume is losgekoppeld.\n\n"
+        L"Doorgaan?",
     L"Er zijn nog volumes verbonden.\n\n"
         L"Ja — loskoppelen en afsluiten\n"
         L"Nee — verbonden laten en afsluiten",
     L"Er is nog een bewerking bezig.\n\n"
         L"Het venster sluiten zodra die klaar is?",
+    L"Er zijn volumes gekoppeld om te schrijven. Koppel ze eerst los, anders kunnen gegevens verloren gaan.",
     L"Koppel eerst alle volumes los: verkleinen sluit WSL volledig af.",
     L"Docker Desktop is actief en draait in WSL.\n\n"
         L"Verkleinen sluit WSL af: alle containers stoppen en Docker kan zijn image bezet houden. Sluit Docker Desktop liever eerst af.\n\n"
         L"De containers stoppen en doorgaan?",
     L"Geen WSL-images gevonden.",
+    L"Deze image is een sparse bestand: WSL geeft vrije ruimte zelf terug aan Windows en diskpart kan hem niet verkleinen.",
     L"Kies een WSL-image om te verkleinen (alle WSL-distributies worden afgesloten):",
     L"Verkleinen",
     L"OK",
@@ -103,7 +110,9 @@ const wchar_t* const kNl[] = {
     L"Volume verbonden op %s",
     L"Alleen-lezen gekoppeld met het oude ntfs-stuurprogramma (de kernel heeft geen ntfs3)",
     L"Koppelfout: %s",
+    L"De map %s in WSL is niet leeg en het volume zou de bestanden erin verbergen. Kies een ander koppelpunt onder \"Meer opties\".",
     L"afsluitcode %d",
+    L"WSL antwoordde niet op tijd",
     L"cryptsetup-fout: %s",
     L"LVM-volumegroep niet gevonden",
     L"Geen logische volumes gevonden",

@@ -137,18 +137,21 @@ LRESULT AppWindow::handleMsg(UINT msg, WPARAM wp, LPARAM lp) {
         scan();
         return 0;
     case WM_APP_DISKS_LOADED:
-        onDisksLoaded(std::move(*std::unique_ptr<std::vector<DiskInfo>>((std::vector<DiskInfo>*)lp)));
+        if (m_scanFailed != !lp) setStatus(tr(lp ? S_STATUS_READY : S_STATUS_SCAN_FAILED));
+        m_scanFailed = !lp;
+        if (lp) onDisksLoaded(std::move(*std::unique_ptr<std::vector<DiskInfo>>((std::vector<DiskInfo>*)lp)));
         return 0;
     case WM_APP_DISTROS_LOADED: {
         std::unique_ptr<std::vector<std::pair<std::wstring, bool>>> distros((std::vector<std::pair<std::wstring, bool>>*)lp);
-        if (*distros != m_distros) { m_distros = std::move(*distros); fillDistros(); }
+        // Once there were some, an empty answer is a failure to answer
+        if (*distros != m_distros && !distros->empty()) { m_distros = std::move(*distros); fillDistros(); }
         if (m_distros.empty() && !m_scanned)
             MessageBoxW(m_hwnd, tr(S_WSL_MISSING_BODY), tr(S_T_WSL_MISSING), MB_ICONERROR);
         return 0;
     }
     case WM_APP_SCAN_DONE:
         m_scanning = false;
-        if (!m_scanned) setStatus(wp ? trf(S_STATUS_RESTORED_MOUNTS, (int)wp) : tr(S_STATUS_READY));
+        if (!m_scanned && !m_scanFailed) setStatus(wp ? trf(S_STATUS_RESTORED_MOUNTS, (int)wp) : tr(S_STATUS_READY));
         m_scanned = true;
         EnableWindow(m_btnCompact, !m_busy);
         rebuildRows();
@@ -523,7 +526,8 @@ void AppWindow::rebuildRows() {
         if (disk.isSystem || disk.isBoot) { systemHidden = true; continue; }
         m_rows.push_back({Row::Disk, disk.model, disk.busType + L", " + FormatSize(disk.sizeBytes), L"", d});
 
-        auto addVolume = [&](int part, uint64_t offset, const std::wstring& title, const std::wstring& fs, const std::wstring& letter) {
+        auto addVolume = [&](int part, uint64_t offset, std::wstring title, const std::wstring& label, const std::wstring& fs, const std::wstring& letter) {
+            if (!label.empty()) title = label + L"  ·  " + title;
             bool connected = false;
             for (size_t i = 0; i < mounted.size(); i++)
                 if (!shown[i] && mounted[i].diskNumber == disk.number && mounted[i].partOffset == offset) {
@@ -539,9 +543,9 @@ void AppWindow::rebuildRows() {
         for (int i = 0; i < (int)disk.partitions.size(); i++) {
             const auto& p = disk.partitions[i];
             if (p.isService() && !m_expanded.count(disk.number)) { service++; continue; }
-            addVolume(i, p.offset, trf(S_VOLUME_PART, p.number, FormatSize(p.sizeBytes).c_str()), p.fs, p.letter);
+            addVolume(i, p.offset, trf(S_VOLUME_PART, p.number, FormatSize(p.sizeBytes).c_str()), p.label, p.fs, p.letter);
         }
-        if (disk.partitions.empty()) addVolume(-1, 0, trf(S_VOLUME_DISK, FormatSize(disk.sizeBytes).c_str()), disk.fs, L"");
+        if (disk.partitions.empty()) addVolume(-1, 0, trf(S_VOLUME_DISK, FormatSize(disk.sizeBytes).c_str()), disk.label, disk.fs, L"");
         if (service) {
             Row note{Row::Note, L"▸  " + trf(S_NOTE_HIDDEN, service), L"", L"", d};
             note.action = CMD_TOGGLE_HIDDEN;
@@ -556,7 +560,7 @@ void AppWindow::rebuildRows() {
         header = true;
         connectedRow(i, mounted[i].distro + L": " + mounted[i].mountPoint, -1, -1);
     }
-    if (m_rows.empty()) m_rows.push_back({Row::Note, tr(m_scanned || !m_disks.empty() ? S_NOTE_EMPTY : S_STATUS_REFRESHING)});
+    if (m_rows.empty()) m_rows.push_back({Row::Note, tr(m_scanFailed ? S_STATUS_SCAN_FAILED : m_scanned || !m_disks.empty() ? S_NOTE_EMPTY : S_STATUS_REFRESHING)});
     if (systemHidden) m_rows.push_back({Row::Note, tr(S_NOTE_SYSTEM)});
 
     const LRESULT sel = SendMessageW(m_list, LB_GETCURSEL, 0, 0), top = SendMessageW(m_list, LB_GETTOPINDEX, 0, 0);
@@ -663,13 +667,14 @@ void AppWindow::scan() {
     m_threads++;
     std::thread([this]() {
         // Disks first: they are what the user is waiting for
-        auto disks = m_ops.getPhysicalDisks();
-        PostMessageW(m_hwnd, WM_APP_DISKS_LOADED, 0, (LPARAM)new std::vector<DiskInfo>(disks));
+        std::vector<DiskInfo> disks;
+        const bool ok = m_ops.getPhysicalDisks(disks);
+        PostMessageW(m_hwnd, WM_APP_DISKS_LOADED, 0, (LPARAM)(ok ? new std::vector<DiskInfo>(disks) : nullptr));
         auto* distros = new std::vector<std::pair<std::wstring, bool>>(m_ops.bridge.getDistros());
         const bool any = !distros->empty();
         PostMessageW(m_hwnd, WM_APP_DISTROS_LOADED, 0, (LPARAM)distros);
         const int restored = any ? m_ops.syncMounts(disks) : 0;
-        PostMessageW(m_hwnd, WM_APP_DISKS_LOADED, 0, (LPARAM)new std::vector<DiskInfo>(std::move(disks)));
+        if (ok) PostMessageW(m_hwnd, WM_APP_DISKS_LOADED, 0, (LPARAM)new std::vector<DiskInfo>(std::move(disks)));
         PostMessageW(m_hwnd, WM_APP_SCAN_DONE, restored, 0);
         m_threads--;
     }).detach();
@@ -681,10 +686,10 @@ void AppWindow::onDisksLoaded(std::vector<DiskInfo> disks) {
     for (auto& d : disks)
         for (auto& old : m_disks) {
             if (old.number != d.number || old.sizeBytes != d.sizeBytes || old.model != d.model) continue;
-            if (d.partitions.empty() && d.fs.empty()) { d.partitions = old.partitions; d.fs = old.fs; }
+            if (d.partitions.empty() && d.fs.empty()) { d.partitions = old.partitions; d.fs = old.fs; d.label = old.label; }
             for (auto& p : d.partitions)
                 for (auto& o : old.partitions)
-                    if (p.offset == o.offset && p.fs.empty()) p.fs = o.fs;
+                    if (p.offset == o.offset && p.fs.empty()) { p.fs = o.fs; p.label = o.label; }
         }
     m_disks = std::move(disks);
     rebuildRows();
@@ -726,13 +731,12 @@ void AppWindow::connectRow(const Row& r) {
     const LRESULT type = SendMessageW(m_comboType, CB_GETCURSEL, 0, 0);
     o.type = type > 0 ? kTypes[type] : L"";
 
-    o.mountPoint = ControlText(m_editMP);
-    while (o.mountPoint.size() > 1 && o.mountPoint.back() == L'/') o.mountPoint.pop_back();
-    if (o.mountPoint.empty()) {
+    const std::wstring typed = ControlText(m_editMP);
+    o.mountPoint = cleanMountPoint(typed);
+    if (typed.empty()) {
         o.mountPoint = L"/mnt/disk" + std::to_wstring(disk.number);
         if (part.number) o.mountPoint += L"p" + std::to_wstring(part.number);
-    } else if (o.mountPoint.size() < 2 || o.mountPoint[0] != L'/' || o.mountPoint.find(L"..") != std::wstring::npos ||
-               o.mountPoint.find_first_of(L" \t\r\n\\\"'#") != std::wstring::npos) {
+    } else if (o.mountPoint.empty()) {
         MessageBoxW(m_hwnd, tr(S_BAD_MOUNT_POINT), tr(S_T_ERROR), MB_ICONERROR);
         return;
     }

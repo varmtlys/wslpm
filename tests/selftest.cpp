@@ -10,6 +10,7 @@
 #include "prefs.h"
 #include "theme.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -41,7 +42,28 @@ static void testParsing() {
     assert(fsFromBlkid(L"/dev/sdf2: UUID=\"1\" TYPE=\"crypto_LUKS\"") == L"luks");
     assert(fsFromBlkid(L" TYPE=\"LVM2_member\"") == L"lvm");
 
+    assert(fsFromBlkid(L"/dev/sdf1: PARTLABEL=\"boot\" TYPE=\"ext4\"") == L"ext4");
+    assert(blkidValue(L"/dev/sdf1: PARTLABEL=\"boot\" LABEL=\"my files\" TYPE=\"ext4\"", L"LABEL") == L"my files");
+    assert(blkidValue(L"/dev/sdf1: PARTLABEL=\"boot\" TYPE=\"ext4\"", L"LABEL").empty());
+
+    // ── labels ──
+    std::vector<unsigned char> b(68 * 1024);
+    auto put = [&](size_t at, const char* text) { std::fill(b.begin(), b.end(), 0); memcpy(b.data() + at, text, strlen(text)); };
+    put(1024 + 120, "sixteen letters!and more");
+    assert(labelFromBytes(L"ext4", b.data(), b.size()) == L"sixteen letters!");
+    put(108, "\xd0\x94\xd0\xb8\xd1\x81\xd0\xba");
+    assert(labelFromBytes(L"xfs", b.data(), b.size()) == L"Диск");
+    put(0x10000 + 299, "pool");
+    assert(labelFromBytes(L"btrfs", b.data(), b.size()) == L"pool" && labelFromBytes(L"btrfs", b.data(), 512).empty());
+    put(24, "vault");
+    assert(labelFromBytes(L"luks", b.data(), b.size()).empty());  // the first version of the header
+    b[7] = 2;
+    assert(labelFromBytes(L"luks", b.data(), b.size()) == L"vault");
+    assert(labelFromBytes(L"vfat", b.data(), b.size()).empty());
+
     // ── names ──
+    assert(cleanMountPoint(L"/mnt//data/./x/") == L"/mnt/data/x" && cleanMountPoint(L"/mnt/.hidden") == L"/mnt/.hidden");
+    for (auto bad : {L"", L"/", L"//", L"mnt/x", L"/mnt/../etc", L"/mnt/a b", L"/mnt/a'b", L"/mnt\\x"}) assert(cleanMountPoint(bad).empty());
     assert(instanceIdFromPath(L"\\\\?\\usbstor#disk&ven_x&prod_y#123&0#{53f56307-b6bf-11d0-94f2-00a0c91efb8b}")
            == L"usbstor\\disk&ven_x&prod_y\\123&0");
     assert(instanceIdFromPath(L"").empty());

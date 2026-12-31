@@ -21,6 +21,7 @@ enum class OutEnc {
 };
 
 constexpr int kNoTimeLimit = -1;
+constexpr int kTimeLimit = 120000;  // WSL may have to start first
 
 class WSLBridge {
 public:
@@ -30,7 +31,7 @@ public:
     // (progress of long-running tools; not supported for UTF16LE)
     // When the time is up, the process is stopped together with everything it started.
     CommandResult RunProcess(const std::wstring& commandLine,
-                             int timeoutMs = 30000,
+                             int timeoutMs = kTimeLimit,
                              const std::string& stdinData = "",
                              OutEnc enc = OutEnc::UTF8,
                              bool streamLog = false);
@@ -42,16 +43,16 @@ public:
     // Set/clear from the same thread that calls RunProcess.
     void setProgressCallback(std::function<void(int)> cb) { m_progressCb = std::move(cb); }
 
-    CommandResult runPowerShell(const std::wstring& script, int timeoutMs = 30000);
+    CommandResult runPowerShell(const std::wstring& script, int timeoutMs = kTimeLimit);
 
     // Runs a shell script inside the distribution as root: WSL lets the owner of the
     // distribution in without a password, so sudo is not involved. The secret, if any,
     // becomes the script's stdin; it reaches neither the log nor a command line.
     CommandResult runWSL(const std::wstring& script, const std::wstring& distro,
-                         int timeoutMs = 30000, const std::string& secret = "");
+                         int timeoutMs = kTimeLimit, const std::string& secret = "");
     // The same, but not waited for: it outlives this process
     void startDetached(const std::wstring& script, const std::wstring& distro);
-    CommandResult runWslExe(const std::wstring& args, int timeoutMs = 30000);
+    CommandResult runWslExe(const std::wstring& args, int timeoutMs = kTimeLimit);
 
     // Installed distributions with the default one marked. Docker's own is left out.
     std::vector<std::pair<std::wstring, bool>> getDistros();

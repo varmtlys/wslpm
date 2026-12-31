@@ -52,6 +52,7 @@ const wchar_t* const kId[] = {
     L"Memadatkan '%s' (%s)...",
     L"Dibatalkan",
     L"Mount yang dipulihkan dari sesi sebelumnya: %d",
+    L"Daftar disk tidak dapat dibaca. Tekan \"Segarkan\" untuk mencoba lagi",
 
     // message box titles
     L"Kesalahan",
@@ -70,20 +71,26 @@ const wchar_t* const kId[] = {
     L"Titik mount %s sudah digunakan",
     L"Masukkan kata sandi untuk membuka kontainer LUKS:",
     L"Kata sandi atau kunci salah. Coba lagi:",
+    L"Tampilkan kata sandi",
     L"File kunci...",
     L"Tidak dapat membaca file kunci",
     L"Volume ini memerlukan %s, yang tidak ada di %s.\n\n"
         L"Instal sekarang? Diperlukan internet.",
+    L"Windows memakai disk ini: %s.\n\n"
+        L"Seluruh disk berpindah ke WSL, dan drive ini hilang dari Windows sampai volume diputuskan.\n\n"
+        L"Lanjutkan?",
     L"Beberapa volume masih terhubung.\n\n"
         L"Ya — putuskan lalu keluar\n"
         L"Tidak — biarkan terhubung lalu keluar",
     L"Operasi masih berjalan.\n\n"
         L"Tutup jendela segera setelah selesai?",
+    L"Ada volume yang terhubung untuk penulisan. Putuskan terlebih dahulu, atau data bisa hilang.",
     L"Putuskan semua volume terlebih dahulu: pemadatan mematikan WSL sepenuhnya.",
     L"Docker Desktop sedang berjalan dan berada di dalam WSL.\n\n"
         L"Pemadatan mematikan WSL: semua kontainer akan berhenti dan Docker mungkin masih memakai image-nya. Sebaiknya keluar dari Docker Desktop terlebih dahulu.\n\n"
         L"Hentikan kontainer dan lanjutkan?",
     L"Tidak ada image WSL yang ditemukan.",
+    L"Image ini adalah file sparse: WSL sendiri mengembalikan ruang kosong ke Windows, dan diskpart tidak dapat memadatkannya.",
     L"Pilih image WSL yang akan dipadatkan (semua distribusi WSL akan dimatikan):",
     L"Padatkan",
     L"OK",
@@ -103,7 +110,9 @@ const wchar_t* const kId[] = {
     L"Volume terhubung di %s",
     L"Dipasang hanya baca dengan driver ntfs lama (kernel tidak memiliki ntfs3)",
     L"Kesalahan mount: %s",
+    L"Folder %s di WSL tidak kosong, dan volume akan menutupi file di dalamnya. Pilih titik mount lain di \"Opsi lainnya\".",
     L"kode keluar %d",
+    L"WSL tidak menjawab tepat waktu",
     L"Kesalahan cryptsetup: %s",
     L"Grup volume LVM tidak ditemukan",
     L"Tidak ada volume logis yang ditemukan",

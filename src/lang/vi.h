@@ -52,6 +52,7 @@ const wchar_t* const kVi[] = {
     L"Đang nén '%s' (%s)...",
     L"Đã hủy",
     L"Số điểm gắn khôi phục từ phiên trước: %d",
+    L"Không thể đọc danh sách ổ đĩa. Nhấn \"Làm mới\" để thử lại",
 
     // message box titles
     L"Lỗi",
@@ -70,20 +71,26 @@ const wchar_t* const kVi[] = {
     L"Điểm gắn %s đã được sử dụng",
     L"Nhập mật khẩu để mở khóa vùng chứa LUKS:",
     L"Sai mật khẩu hoặc khóa. Hãy thử lại:",
+    L"Hiện mật khẩu",
     L"Tệp khóa...",
     L"Không thể đọc tệp khóa",
     L"Ổ này cần %s, nhưng %s không có.\n\n"
         L"Cài đặt ngay? Cần có internet.",
+    L"Windows đang dùng ổ đĩa này: %s.\n\n"
+        L"Toàn bộ ổ đĩa sẽ chuyển sang WSL và các ổ này sẽ biến mất khỏi Windows cho đến khi ngắt kết nối.\n\n"
+        L"Tiếp tục?",
     L"Một số ổ vẫn đang kết nối.\n\n"
         L"Có — ngắt kết nối rồi thoát\n"
         L"Không — giữ kết nối rồi thoát",
     L"Một thao tác vẫn đang chạy.\n\n"
         L"Đóng cửa sổ ngay khi nó hoàn tất?",
+    L"Có ổ đang được kết nối để ghi. Hãy ngắt kết nối trước, nếu không có thể mất dữ liệu.",
     L"Hãy ngắt kết nối tất cả các ổ trước: việc nén sẽ tắt hoàn toàn WSL.",
     L"Docker Desktop đang chạy và nằm trong WSL.\n\n"
         L"Việc nén sẽ tắt WSL: mọi container sẽ dừng và Docker có thể vẫn giữ ảnh đĩa của nó. Tốt hơn là thoát Docker Desktop trước.\n\n"
         L"Dừng các container và tiếp tục?",
     L"Không tìm thấy ảnh đĩa WSL nào.",
+    L"Ảnh đĩa này là tệp thưa (sparse): WSL tự trả dung lượng trống cho Windows và diskpart không thể nén nó.",
     L"Chọn ảnh đĩa WSL để nén (tất cả bản phân phối WSL sẽ bị tắt):",
     L"Nén",
     L"OK",
@@ -103,7 +110,9 @@ const wchar_t* const kVi[] = {
     L"Ổ đã kết nối tại %s",
     L"Đã gắn chỉ đọc bằng trình điều khiển ntfs cũ (nhân không có ntfs3)",
     L"Lỗi gắn: %s",
+    L"Thư mục %s trong WSL không trống và ổ sẽ che mất các tệp trong đó. Hãy chọn điểm gắn khác trong \"Tùy chọn khác\".",
     L"mã thoát %d",
+    L"WSL không trả lời kịp thời",
     L"Lỗi cryptsetup: %s",
     L"Không tìm thấy nhóm ổ LVM",
     L"Không tìm thấy ổ logic nào",

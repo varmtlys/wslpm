@@ -11,6 +11,7 @@
 #include <cassert>
 #include <cstdio>
 #include <set>
+#include <winioctl.h>
 
 // ── The pretend machine ──────────────────────────────────
 
@@ -20,7 +21,8 @@ struct Fake {
     std::set<std::wstring> tools = {L"cryptsetup", L"vgchange"};
     std::string passphrase = "secret";
     std::wstring running = L"Debian\r\n";
-    bool alreadyAttached = false, busy = false, mountFails = false;
+    bool alreadyAttached = false, busy = false, mountFails = false, folderNotEmpty = false, hangs = false;
+    std::wstring noise;                           // what wsl.exe adds before the output of a script
     std::vector<std::wstring> done;               // state changing commands, in order
     std::set<std::wstring> mounts = {L"/", L"/mnt/wslg/distro"};  // these two are always there
 
@@ -38,7 +40,7 @@ static std::wstring quoted(const std::wstring& s, size_t n = 0) {  // the n-th '
     return s.substr(a + 1, s.find(L'\'', a + 1) - a - 1);
 }
 
-CommandResult WSLBridge::runWSL(const std::wstring& s, const std::wstring& distro, int, const std::string& secret) {
+static CommandResult script(const std::wstring& s, const std::wstring& distro, const std::string& secret) {
     assert(distro == L"Debian");  // never anywhere else, Docker least of all
     if (has(s, L"in /sys/block/sd*")) {
         std::wstring out;
@@ -63,12 +65,14 @@ CommandResult WSLBridge::runWSL(const std::wstring& s, const std::wstring& distr
     if (s.rfind(L"vgchange -ay", 0) == 0) return res(0, L"  root|/dev/mapper/vg-root\n  home|/dev/mapper/vg-home\n  swap|/dev/mapper/vg-swap\n");
     if (s.rfind(L"mkdir -p", 0) == 0) {
         if (fake.mountFails) return res(32, L"mount: wrong fs type\n");
+        if (fake.folderNotEmpty) return res(99);
         fake.done.push_back(s.substr(s.find(L"mount")));
         fake.mounts.insert(quoted(s));
         return res(0);
     }
     if (s.rfind(L"umount ", 0) == 0) {
         if (fake.busy) return res(32, L"target is busy\n");
+        if (fake.hangs) return {-1, L"", L"", true};
         fake.done.push_back(s);
         fake.mounts.erase(quoted(s));
         return res(0);
@@ -83,6 +87,12 @@ CommandResult WSLBridge::runWSL(const std::wstring& s, const std::wstring& distr
     wprintf(L"unexpected script: %s\n", s.c_str());
     assert(false);
     return res(1);
+}
+
+CommandResult WSLBridge::runWSL(const std::wstring& s, const std::wstring& distro, int, const std::string& secret) {
+    auto r = script(s, distro, secret);
+    r.output = fake.noise + r.output;
+    return r;
 }
 
 CommandResult WSLBridge::runWslExe(const std::wstring& args, int) {
@@ -144,10 +154,53 @@ int main() {
     {   // a plain volume: no questions, really read-only, and the disk goes back to Windows
         Bench b; fake.types[L"/dev/sdf2"] = L"ext4";
         assert(b.connect() && b.asked == 0 && b.confirms == 0);
-        assert(fake.did(L"mount -t 'ext4' -o ro '/dev/sdf2' '/mnt/disk1p2'") && fake.did(L"keep while"));
+        assert(fake.did(L"mount -t 'ext4' -o ro,noload '/dev/sdf2' '/mnt/disk1p2'") && fake.did(L"keep while"));
         assert(b.ops.mounted().size() == 1 && b.ops.mounted()[0].readOnly);
         assert(!b.connect() && b.msg == L"Mount point /mnt/disk1p2 is already in use");
         assert(b.disconnect(L"/mnt/disk1p2") && fake.did(kRelease) && b.ops.mounted().empty());
+    }
+    {   // for writing; the folder made for the volume goes away with it, one chosen by the user stays
+        Bench b; fake.types[L"/dev/sdf2"] = L"ext4"; b.o.readOnly = false;
+        assert(b.connect() && fake.did(L"mount -t 'ext4' -o rw '/dev/sdf2'"));
+        assert(b.disconnect(L"/mnt/disk1p2") && fake.did(L"rmdir -p 'disk1p2'"));
+        fake.done.clear(); b.o.mountPoint = L"/data";
+        assert(b.connect() && b.disconnect(L"/data") && fake.did(L"umount '/data'") && !fake.did(L"rmdir"));
+    }
+    {   // a file system without owners is given to the user Explorer comes as
+        Bench b; fake.types[L"/dev/sdf2"] = L"exfat"; b.o.readOnly = false;
+        assert(b.connect() && fake.did(L"mount -t 'exfat' -o rw,uid=1000 '/dev/sdf2'"));
+    }
+    {   // journals are left alone when reading
+        for (auto& [fs, options] : std::map<std::wstring, std::wstring>{{L"xfs", L"ro,norecovery "}, {L"btrfs", L"ro,rescue=nologreplay "}}) {
+            Bench b; fake.types[L"/dev/sdf2"] = fs;
+            assert(b.connect() && fake.did(options));
+        }
+    }
+    {   // a folder with files in it is not covered up
+        Bench b; fake.types[L"/dev/sdf2"] = L"ext4"; fake.folderNotEmpty = true;
+        assert(!b.connect() && has(b.msg, L"/mnt/disk1p2 in WSL is not empty") && fake.did(kRelease));
+    }
+    {   // warnings of wsl.exe do not get into names
+        Bench b; b.keys = {"secret"}; fake.noise = L"wsl: A localhost proxy configuration was detected.\r\n";
+        fake.types = {{L"/dev/sdf2", L"crypto_LUKS"}, {L"/dev/mapper/luks-ab-cd", L"LVM2_member"},
+                      {L"/dev/mapper/vg-root", L"ext4"}, {L"/dev/mapper/vg-home", L"xfs"}, {L"/dev/mapper/vg-swap", L"swap"}};
+        assert(b.connect() && b.ops.mounted()[0].closeCmds[0] == L"vgchange -an 'vg'");
+    }
+    {   // the disk also has a drive letter: asked first, and only while Windows still has the disk
+        Bench b; fake.types[L"/dev/sdf2"] = L"ext4"; b.yes = false;
+        PartitionInfo e; e.number = 1; e.letter = L"E"; b.disk.partitions = {e, b.part};
+        assert(!b.connect() && b.msg.empty() && b.confirms == 1 && fake.done.empty());
+        b.yes = true;
+        assert(b.connect() && b.confirms == 2);
+        b.o.mountPoint = L"/mnt/again";
+        assert(b.connect() && b.confirms == 2);
+    }
+    {   // no answer while unmounting: the disk is not taken away
+        Bench b; fake.types[L"/dev/sdf2"] = L"ext4";
+        assert(b.connect());
+        fake.hangs = true;
+        assert(!b.disconnect(L"/mnt/disk1p2") && b.msg == L"WSL did not answer in time");
+        assert(!fake.did(kRelease) && b.ops.mounted().size() == 1);
     }
     {   // a busy volume stays connected, and nothing pretends otherwise
         Bench b; fake.types[L"/dev/sdf2"] = L"ext4";
@@ -220,6 +273,14 @@ int main() {
         assert(b.ops.syncMounts(disks) == 0 && disks[0].partitions.size() == 1);
         assert(disks[0].partitions[0].number == 7 && disks[0].partitions[0].fs == L"ext4");
     }
+    {   // pulled out without disconnecting: the next disk with that number does not inherit the volume
+        Bench b; fake.types[L"/dev/sdf2"] = L"ext4"; b.disk.instanceId = L"usbstor\\a"; b.o.mountPoint = L"/data";
+        assert(b.connect());
+        std::vector<DiskInfo> disks = {b.disk};
+        assert(b.ops.syncMounts(disks) == 0 && b.ops.mounted()[0].diskNumber == 1);
+        disks[0].instanceId = L"usbstor\\b";
+        assert(b.ops.syncMounts(disks) == 0 && b.ops.mounted().size() == 1 && b.ops.mounted()[0].diskNumber == -1);
+    }
     {   // two attached disks of one size: shown, but not pinned to either
         Bench b; fake.devices[L"sdf"] = fake.devices[L"sdg"] = 8ull << 30; fake.mounts.insert(L"/mnt/disk1p2");
         b.disk.isOffline = true; DiskInfo twin = b.disk; twin.number = 2;
@@ -233,6 +294,21 @@ int main() {
     {   // Docker is running: compaction asks first, and no means no
         Bench b; b.yes = false; fake.running = L"docker";
         assert(!b.ops.compact(WSLImage{}, b.msg) && b.msg.empty() && b.confirms == 1 && fake.done.empty());
+    }
+    {   // connected behind the back of the app: compaction does not shut WSL down under it
+        Bench b; fake.mounts.insert(L"/mnt/byhand");
+        assert(!b.ops.compact(WSLImage{}, b.msg) && has(b.msg, L"Disconnect all volumes first") && fake.done.empty());
+    }
+    {   // a sparse image cannot be compacted: said before anything is stopped
+        Bench b; wchar_t dir[MAX_PATH], path[MAX_PATH]; DWORD got;
+        GetTempPathW(MAX_PATH, dir); GetTempFileNameW(dir, L"wpm", 0, path);
+        HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        assert(DeviceIoControl(h, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &got, nullptr));
+        CloseHandle(h);
+        WSLImage img; img.vhdxPath = path; img.distro = L"Debian";
+        const bool ok = b.ops.compact(img, b.msg);
+        DeleteFileW(path);
+        assert(!ok && has(b.msg, L"sparse") && fake.done.empty());
     }
     puts("opstest OK");
     return 0;

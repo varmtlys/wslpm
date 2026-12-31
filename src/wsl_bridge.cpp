@@ -299,7 +299,7 @@ std::vector<std::pair<std::wstring, bool>> WSLBridge::parseDistros(const std::ws
 
 std::vector<std::wstring> WSLBridge::getRunningDistros() {
     std::vector<std::wstring> names;  // the command fails when nothing is running
-    for (auto& d : parseDistros(runWslExe(L"--list --running --verbose", 10000).output)) names.push_back(d.first);
+    for (auto& d : parseDistros(runWslExe(L"--list --running --verbose").output)) names.push_back(d.first);
     return names;
 }
 
@@ -308,7 +308,7 @@ bool WSLBridge::isDockerDistro(const std::wstring& name) {
 }
 
 std::vector<std::pair<std::wstring, bool>> WSLBridge::getDistros() {
-    auto distros = parseDistros(runWslExe(L"--list --verbose", 10000).output);
+    auto distros = parseDistros(runWslExe(L"--list --verbose").output);
     distros.erase(std::remove_if(distros.begin(), distros.end(), [](auto& d) { return isDockerDistro(d.first); }), distros.end());
     return distros;
 }

@@ -16,6 +16,7 @@ struct PartitionInfo {
     std::wstring typeId;        // Get-Partition type: System, Reserved, Recovery, Basic, ...
     std::wstring letter;        // Windows drive letter, if any
     std::wstring fs;            // what fsFromBytes() found, empty when unknown
+    std::wstring label;         // the name given to a Linux volume, if any
     bool isService() const;     // nothing in it for the user to open
 };
 
@@ -28,7 +29,7 @@ struct DiskInfo {
     bool isSystem = false;
     bool isBoot = false;
     bool isOffline = false;     // also while it is attached to WSL
-    std::wstring fs;            // a filesystem or container without a partition table
+    std::wstring fs, label;     // a filesystem or container without a partition table
     std::vector<PartitionInfo> partitions;
 };
 
@@ -62,8 +63,12 @@ struct WSLImage {
 std::wstring FormatSize(uint64_t bytes);
 // Type by the magic numbers in the first 68 KB: "luks", "lvm", "ext4", ... or empty
 std::wstring fsFromBytes(const unsigned char* b, size_t n);
+std::wstring labelFromBytes(const std::wstring& fs, const unsigned char* b, size_t n);
 // The same names from `blkid <dev>` output, util-linux or busybox
 std::wstring fsFromBlkid(const std::wstring& out);
+std::wstring blkidValue(const std::wstring& out, const std::wstring& key);
+// "/mnt//data/" -> "/mnt/data", the way the kernel lists it. Empty when it cannot be used.
+std::wstring cleanMountPoint(const std::wstring& path);
 // "\\?\usbstor#disk&ven_x#123#{guid}" -> "usbstor\disk&ven_x\123"
 std::wstring instanceIdFromPath(const std::wstring& path);
 // "my--vg-root" -> "my-vg": device mapper doubles the dashes inside names
@@ -87,7 +92,7 @@ public:
     std::function<bool(bool retry, std::string& key)> askKey;
     std::function<bool(const std::wstring& text, bool risky)> confirm;
 
-    std::vector<DiskInfo> getPhysicalDisks();
+    bool getPhysicalDisks(std::vector<DiskInfo>& disks);  // false: Windows gave no answer
 
     // All of them return false with an empty msg when the user cancelled.
     bool connect(const DiskInfo& disk, const PartitionInfo& part, const MountOptions& o, std::wstring& msg);
@@ -110,7 +115,8 @@ private:
     std::mutex m_opMtx;             // one operation at a time
     mutable std::mutex m_mtx;       // guards m_mounted
     std::vector<MountedVolume> m_mounted;
-    std::map<int, std::wstring> m_attached;  // disk number -> name in WSL ("sdf"), under m_opMtx
+    struct Attached { std::wstring device, instanceId; };  // the name in WSL ("sdf"), and whose it is
+    std::map<int, Attached> m_attached;  // by disk number, under m_opMtx
 
     std::map<std::wstring, uint64_t> blockDevices(const std::wstring& distro);
     void findAttached(std::vector<DiskInfo>& disks, const std::wstring& distro);

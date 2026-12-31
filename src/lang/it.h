@@ -52,6 +52,7 @@ const wchar_t* const kIt[] = {
     L"Compattazione di '%s' (%s)...",
     L"Annullato",
     L"Montaggi ripristinati dalla sessione precedente: %d",
+    L"Impossibile leggere l'elenco dei dischi. Premi \"Aggiorna\" per riprovare",
 
     // message box titles
     L"Errore",
@@ -70,20 +71,26 @@ const wchar_t* const kIt[] = {
     L"Il punto di montaggio %s è già in uso",
     L"Inserisci la password per sbloccare il contenitore LUKS:",
     L"Password o chiave errata. Riprova:",
+    L"Mostra password",
     L"File chiave...",
     L"Impossibile leggere il file chiave",
     L"Questo volume richiede %s, che manca in %s.\n\n"
         L"Installarlo ora? Serve una connessione a Internet.",
+    L"Windows usa questo disco: %s.\n\n"
+        L"L'intero disco passa a WSL e queste unità spariscono da Windows finché il volume non viene disconnesso.\n\n"
+        L"Continuare?",
     L"Alcuni volumi sono ancora connessi.\n\n"
         L"Sì — disconnetterli e uscire\n"
         L"No — lasciarli connessi e uscire",
     L"Un'operazione è ancora in corso.\n\n"
         L"Chiudere la finestra appena termina?",
+    L"Ci sono volumi connessi in scrittura. Disconnettili prima, altrimenti si possono perdere dati.",
     L"Disconnetti prima tutti i volumi: la compattazione arresta completamente WSL.",
     L"Docker Desktop è in esecuzione e risiede in WSL.\n\n"
         L"La compattazione arresta WSL: tutti i contenitori si fermeranno e Docker potrebbe tenere occupata la sua immagine. È meglio chiudere prima Docker Desktop.\n\n"
         L"Fermare i contenitori e continuare?",
     L"Nessuna immagine WSL trovata.",
+    L"Questa immagine è un file sparse: WSL restituisce da solo lo spazio libero a Windows e diskpart non può compattarla.",
     L"Seleziona un'immagine WSL da compattare (tutte le distribuzioni WSL verranno arrestate):",
     L"Compatta",
     L"OK",
@@ -103,7 +110,9 @@ const wchar_t* const kIt[] = {
     L"Volume connesso in %s",
     L"Montato in sola lettura con il vecchio driver ntfs (il kernel non ha ntfs3)",
     L"Errore di montaggio: %s",
+    L"La cartella %s in WSL non è vuota e il volume ne nasconderebbe i file. Scegli un altro punto di montaggio in \"Altre opzioni\".",
     L"codice di uscita %d",
+    L"WSL non ha risposto in tempo",
     L"Errore di cryptsetup: %s",
     L"Gruppo di volumi LVM non trovato",
     L"Nessun volume logico trovato",

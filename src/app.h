@@ -86,6 +86,7 @@ private:
     std::vector<Row> m_rows;
     bool m_busy = false;            // a connect, disconnect, eject or compaction is running
     bool m_scanning = false, m_scanAgain = false, m_scanned = false;
+    bool m_scanFailed = false;      // the last list of disks could not be read, the one before is shown
     bool m_closeWhenIdle = false;
     std::atomic<int> m_threads{0};
 };
