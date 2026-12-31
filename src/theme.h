@@ -24,7 +24,7 @@ namespace Theme {
         COLORREF text;
         COLORREF hint;      // secondary text, disabled captions
         COLORREF border;
-        COLORREF accent, accent_down, on_accent;
+        COLORREF accent, on_accent;
         COLORREF button, button_down;
         COLORREF success;   // a connected volume
     };

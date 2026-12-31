@@ -37,7 +37,7 @@ constexpr DWORD kCornerRound = 2;           // DWMWCP_ROUND
 const Palette kLight{
     RGB(243,243,243), RGB(255,255,255), RGB(234,234,238),
     RGB(26,26,26),    RGB(96,96,96),    RGB(210,210,214),
-    RGB(0,95,184),    RGB(0,75,150),    RGB(255,255,255),
+    RGB(0,95,184),    RGB(255,255,255),
     RGB(251,251,251), RGB(226,226,230),
     RGB(15,110,50),
 };
@@ -45,7 +45,7 @@ const Palette kLight{
 const Palette kDark{
     RGB(32,32,32),    RGB(37,37,37),    RGB(45,45,45),
     RGB(240,240,240), RGB(160,160,160), RGB(60,60,60),
-    RGB(0,120,215),   RGB(0,90,158),    RGB(255,255,255),
+    RGB(0,120,215),   RGB(255,255,255),
     RGB(59,59,59),    RGB(72,72,72),
     RGB(108,203,95),
 };
