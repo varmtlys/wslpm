@@ -44,6 +44,7 @@
 #define IDC_EDIT_PWD_INPUT       2001
 #define IDC_STATIC_TEXT          2002
 #define IDC_BTN_KEYFILE          2003
+#define IDC_CHECK_SHOW           2004
 
 // Compact dialog
 #define IDD_DIALOG_COMPACT       2100

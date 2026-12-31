@@ -9,6 +9,7 @@
 
 class AppWindow {
 public:
+    static constexpr const wchar_t* CLASS_NAME = L"wslpmWindow";
     static bool Register(HINSTANCE hInst);
     bool Create(HINSTANCE hInst);
     HWND hwnd() const { return m_hwnd; }

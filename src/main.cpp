@@ -7,6 +7,16 @@
 #include <commctrl.h>
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
+    // One copy at a time: a second one could shut WSL down under the volumes of the first
+    HANDLE single = CreateMutexW(nullptr, FALSE, AppWindow::CLASS_NAME);
+    for (int i = 0; i < 300 && single && WaitForSingleObject(single, 100) == WAIT_TIMEOUT; i++) {
+        HWND other = FindWindowW(AppWindow::CLASS_NAME, nullptr);
+        if (!other || !IsWindowVisible(other)) continue;  // it is just starting, or finishing its work
+        if (IsIconic(other)) ShowWindow(other, SW_RESTORE);
+        SetForegroundWindow(other);
+        return 0;
+    }
+
     // Language and theme before the first window exists: the process app mode has to
     // be set while nothing is created yet, or the controls come up light.
     Prefs::load();

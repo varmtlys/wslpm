@@ -2,13 +2,12 @@
 #include "prefs.h"
 #include <windowsx.h>
 #include <dbt.h>
+#include <algorithm>
 #include <thread>
 #include <memory>
 #include <commctrl.h>
 #include <commdlg.h>
 #include <uxtheme.h>
-
-static const wchar_t* CLASS_NAME = L"wslpmWindow";
 
 static void ThemeDialog(HWND hDlg);  // defined next to the settings window
 
@@ -192,6 +191,16 @@ LRESULT AppWindow::handleMsg(UINT msg, WPARAM wp, LPARAM lp) {
         return MessageBoxW(m_hwnd, (const wchar_t*)lp, tr(S_T_CONFIRM),
                            MB_YESNO | (wp ? MB_ICONWARNING | MB_DEFBUTTON2 : MB_ICONQUESTION)) == IDYES;
     case WM_CLOSE: onClose(); return 0;
+    case WM_QUERYENDSESSION: {  // Windows is shutting down and shows the reason to wait
+        const auto mounted = m_ops.mounted();
+        const bool writing = std::any_of(mounted.begin(), mounted.end(), [](const MountedVolume& v) { return !v.readOnly; });
+        if (!m_busy && !writing) return TRUE;
+        ShutdownBlockReasonCreate(m_hwnd, tr(m_busy ? S_T_OP_RUNNING : S_SHUTDOWN_BLOCKED));
+        return FALSE;
+    }
+    case WM_ENDSESSION:
+        if (!wp) ShutdownBlockReasonDestroy(m_hwnd);  // called off
+        return 0;
     case WM_DESTROY: PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(m_hwnd, msg, wp, lp);
@@ -1012,6 +1021,7 @@ INT_PTR CALLBACK AppWindow::PasswordDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
         SetWindowLongPtrW(hDlg, DWLP_USER, (LONG_PTR)lp);
         SetWindowTextW(hDlg, tr(S_T_LUKS));
         SetDlgItemTextW(hDlg, IDC_STATIC_TEXT, tr(((KeyRequest*)lp)->retry ? S_LUKS_RETRY : S_LUKS_PROMPT));
+        SetDlgItemTextW(hDlg, IDC_CHECK_SHOW, tr(S_LUKS_SHOW));
         SetDlgItemTextW(hDlg, IDC_BTN_KEYFILE, tr(S_LUKS_KEYFILE));
         SetDlgItemTextW(hDlg, IDOK, tr(S_BTN_OK));
         SetDlgItemTextW(hDlg, IDCANCEL, tr(S_CANCEL));
@@ -1019,6 +1029,13 @@ INT_PTR CALLBACK AppWindow::PasswordDlgProc(HWND hDlg, UINT msg, WPARAM wp, LPAR
         ThemeDialog(hDlg);
         return TRUE;
     case WM_COMMAND:
+        if (LOWORD(wp) == IDC_CHECK_SHOW) {
+            HWND edit = GetDlgItem(hDlg, IDC_EDIT_PWD_INPUT);
+            SendMessageW(edit, EM_SETPASSWORDCHAR, IsDlgButtonChecked(hDlg, IDC_CHECK_SHOW) ? 0 : L'\u25CF', 0);
+            InvalidateRect(edit, nullptr, TRUE);
+            SetFocus(edit);
+            return TRUE;
+        }
         if (LOWORD(wp) == IDC_BTN_KEYFILE) {
             if (ReadKeyFile(hDlg, req->key)) EndDialog(hDlg, IDOK);
             return TRUE;
