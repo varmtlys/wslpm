@@ -14,6 +14,7 @@ A native Win32 utility for mounting Linux volumes (LVM, LUKS, ext4, xfs, btrfs, 
 ## Features
 
 - **One window, one list** — every disk with its volumes underneath, each with its own Connect / Open / Disconnect button
+- **Connection wizard** — three questions with a ready answer to each, for those who do not want to know what a partition is
 - **Nothing to configure** — the volume type, the device inside WSL and the mount point are worked out automatically; "More options" is there for when you want to choose yourself
 - **Volume types** — LUKS, LVM, ext4, xfs, btrfs, NTFS (`ntfs3`), exFAT, VFAT, and LUKS and LVM nested in each other
 - **Read only by default** — and really read only: the disk is attached bare, `wsl.exe` never mounts it read-write behind your back, and the journal of ext4, xfs and btrfs is not replayed
@@ -30,19 +31,22 @@ A native Win32 utility for mounting Linux volumes (LVM, LUKS, ext4, xfs, btrfs, 
 - **Native C++ Win32** — no runtime dependencies
 - **Settings window** — Language and Theme pickers, applied at once and remembered between runs
 - **Themes** — System / Light / Dark in Windows 11 style: dark title bar, dark scrollbars, dark drop-downs and dialogs; System follows the OS light/dark setting live
-- **20 languages** — English, Bahasa Indonesia, Čeština, Deutsch, Español, Français, Italiano, Nederlands, Polski, Português, Svenska, Tiếng Việt, Türkçe, Русский, Українська, العربية, हिन्दी, 中文, 日本語, 한국어, plus Auto (follows the Windows UI language); Arabic mirrors the layout
+- **20 languages** — English, Bahasa Indonesia, Čeština, Deutsch, Español, Français, Italiano, Nederlands, Polski, Português, Svenska, Tiếng Việt, Türkçe, Русский, Українська, العربية, हिन्दी, 中文, 日本語, 한국어, plus Auto (follows the Windows UI language); with Arabic every window, dialog and message is laid out from right to left
 - **Log** — every WSL/PowerShell command and its output, with a Copy button
-
-## Build Requirements
-
-- **Visual Studio 2022** (or 2019) with **"Desktop development with C++"** workload
-- Windows 11 with WSL2 installed and at least one Linux distribution
 
 ## Build
 
+The program asks for administrator rights and handles disk passwords, so you may prefer to build it yourself. Download the source code, extract it and run:
+
 ```cmd
 build.bat
-# OR
+```
+
+It checks that the source code is complete and that the C++ compiler and the Windows SDK are there. If something is missing, it says what and offers to install it: Visual Studio Build Tools through `winget`, or the missing part through the installer of the Visual Studio you have. Nothing is downloaded without your yes, and nothing but Microsoft's tools is needed: the program has no third-party dependencies.
+
+By hand: **Visual Studio 2019 or newer** (or its Build Tools) with the **"Desktop development with C++"** workload. CMake works too:
+
+```cmd
 cmake -B build && cmake --build build
 ```
 
@@ -69,6 +73,29 @@ CMake also builds the tests, which need neither WSL nor a disk: `ctest --test-di
 **Compact WSL image** lists the images of all distributions and of Docker. Compaction shuts down WSL entirely, so disconnect your volumes first. An image that WSL keeps sparse gives space back by itself and cannot be compacted. If Docker Desktop is running, the app warns that every container will stop.
 
 **Settings** has two pickers, Language and Theme. Both apply the moment they are picked and are remembered. Below them are the version, the author and a link to this repository.
+
+### Connection wizard
+
+The blue **Connection wizard** button does the same in three steps: which disk, which partition, and whether the files are only to be viewed or also changed. The largest Linux partition and "View and copy" are selected already, so pressing Next is usually enough. A disk plugged in meanwhile appears in the list by itself, and the password is asked for if the partition is encrypted.
+
+The last page opens the files and, when you are done, ejects the disk (or disconnects the partition, if the disk is not a USB one). The wizard can be closed at any time: whatever is connected stays connected and is shown in the main window.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/wizard1-dark.png">
+  <img src="docs/wizard1-light.png" alt="Step 1 of 3: which disk do you want to open" width="49%" align="top">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/wizard2-dark.png">
+  <img src="docs/wizard2-light.png" alt="Step 2 of 3: which partition has your files" width="49%" align="top">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/wizard3-dark.png">
+  <img src="docs/wizard3-light.png" alt="Step 3 of 3: view and copy, or also change the files" width="49%" align="top">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/wizard4-dark.png">
+  <img src="docs/wizard4-light.png" alt="Done: buttons to open the files and to eject the disk" width="49%" align="top">
+</picture>
 
 ### Password and settings
 
@@ -179,6 +206,11 @@ cannot clip) and a new theme needs the controls created under the new app mode. 
 typed values, list contents and the log survive the rebuild. `WM_SETTINGCHANGE` with
 `ImmersiveColorSet` triggers the same rebuild while the theme is `system`.
 
+Whether a language is written from right to left is asked from Windows by its code. The main window
+and every dialog are then mirrored (`WS_EX_LAYOUTRTL`) and message boxes get `MB_RTLREADING`. Names,
+sizes and paths inside a sentence are wrapped by `ltr()`, or a slash would jump to the other end;
+the mount point, the password and the log always read from left to right.
+
 The command log stays English on purpose: it contains the commands themselves.
 
 ### Threads
@@ -193,7 +225,8 @@ Scans and operations run on detached `std::thread`s and report back with window 
 ### Password Security
 
 - Passwords are collected via a modal dialog with `ES_PASSWORD` style (masked until "Show password" is checked), key files are read in the app
-- They reach `cryptsetup` through stdin only, never a command line or the log, and are not stored anywhere
+- They reach `cryptsetup` through stdin only, never a command line, the log or a file; not even their length is logged
+- The app overwrites its copies in memory after use, as far as it controls them
 
 ## Requirements for Target System
 

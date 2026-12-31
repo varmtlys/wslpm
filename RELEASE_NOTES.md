@@ -1,51 +1,27 @@
-Safety release: read only no longer replays journals, risky steps ask first, and connecting works when WSL prints warnings.
+A connection wizard for those who do not want to know what a partition is, right-to-left windows, and a build script that finds or installs what it needs.
 
 ## Features
 
-- **Volume labels** are shown in the list, for ext4, xfs, btrfs and LUKS2.
+- **Connection wizard** — the blue button at the top opens a disk in three steps: which disk, which partition, only view the files or also change them. An answer to each is selected already, and the last page opens the files and ejects the disk. Available in all 20 languages.
 
-- **Show password** — a new checkbox in the LUKS password dialog.
-
-- **One copy at a time** — starting the app again brings the open window to the front.
-
-- **Shutdown guard** — Windows waits with a shutdown or restart while an operation is running or a volume is connected for writing, and shows the reason.
-
-- **Drive letters** — before a disk with drive letters is given to WSL, the app names the letters that will disappear from Windows and asks.
-
-- **Crisp text** on displays scaled above 100%.
+- **Right-to-left layout everywhere** — in Arabic every window, dialog and message is now mirrored, not just the main window.
 
 ## Fixes
 
-- **Read only no longer replays the journal** — Linux does it for ext4, xfs and btrfs even on a read-only mount, and that writes to the disk. It is now switched off.
-
-- **Warnings of `wsl.exe`**, for example about a proxy or a VPN, no longer make connecting fail.
-
-- **Time limits work** — a command that hangs is ended together with everything it started. Compaction has no limit any more, so a large image is not cut off half way.
-
-- **Writing from Explorer** — files on NTFS, exFAT and FAT volumes connected for writing can be changed when the default user of the distribution is not root.
-
-- **Failed look at the disks** — it no longer shows as an empty list. The last list stays and the status line says what happened.
-
-- **Reused disk numbers** — a new disk that gets the number of one pulled out earlier is no longer shown as connected.
-
-- **Folders with files** — a volume is not mounted over them.
-
-- **Compaction** checks for connected volumes again right before WSL is shut down, and refuses a sparse image before anything is stopped.
-
-- **WSL 1 distributions**, which cannot mount disks, are no longer offered.
+- **Paths, sizes and drive letters in Arabic** keep their order inside a sentence. The log, the mount point and the password always read from left to right.
 
 ## Security
 
-- **Libraries are loaded from `System32` only** — before, a DLL lying next to the exe would have run with administrator rights.
+- **Password length** — the log no longer shows how much data was sent to a command, which gave away about how long the password is. The password itself was never logged.
 
-- **PowerShell and `diskpart`** — commands use the PowerShell modules that come with Windows, and the `diskpart` script cannot be swapped before it runs.
+- **Password in memory** — the app overwrites its temporary copies after use.
 
 ## Improvements
 
-- **Cleaner `/mnt`** — the empty folder made for a volume is removed after disconnecting.
+- **Build it yourself** — `build.bat` checks the source code, the C++ compiler and the Windows SDK, and offers to install what is missing from Microsoft. Nothing is downloaded without your yes.
 
-- **Tests** run on GitHub with every build.
+- **Any Visual Studio** from 2019 on works, the Build Tools included, wherever it is installed.
 
-## Upgrade notes
+- **Failed builds** are reported as failed and leave no old `wslpm.exe` behind.
 
-- A disk that was not unmounted cleanly may lack its **latest changes** when connected read only. Connect it for writing once to bring them in.
+- **`build.bat` runs on GitHub** with every build, so it keeps working on a clean machine.
